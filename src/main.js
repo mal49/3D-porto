@@ -6,6 +6,7 @@ import { createBillboard } from './billboard.js';
 import { createGround } from './ground.js';
 import { createSkidMarks, createTyreSmoke } from './tyre-effects.js';
 import { createResolutionGovernor } from './resolution.js';
+import { driveToward } from './touch-drive.js';
 
 const WORLD_SIZE = 100;
 const VIEW_SIZE = 30;
@@ -103,7 +104,7 @@ window.addEventListener('keydown', (e) => setKey(e, 1));
 window.addEventListener('keyup', (e) => setKey(e, 0));
 window.addEventListener('blur', () => Object.keys(input).forEach((k) => (input[k] = 0)));
 
-// Touch buttons: each finger is its own pointer, so steering and throttle can be held together.
+// DRIFT button: its own pointer, so it can be held while the other thumb steers.
 for (const button of document.querySelectorAll('[data-input]')) {
   const press = (value) => (event) => {
     event.preventDefault();
@@ -154,6 +155,46 @@ for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
   });
 }
 
+// Touch joystick: appears under the thumb, and the car heads whichever way the thumb points on screen.
+const STICK_RADIUS = 60;
+const STICK_DEAD_ZONE = 0.15;
+const STICK_KEYS = ['forward', 'backward', 'left', 'right', 'boost'];
+const stickElement = document.getElementById('stick');
+const stickKnob = stickElement.querySelector('.knob');
+const touchHint = document.getElementById('touch-hint');
+const stick = { pointerId: null, originX: 0, originY: 0, dx: 0, dy: 0 };
+function releaseStick() {
+  if (stick.pointerId === null) return;
+  stick.pointerId = null;
+  stickElement.classList.remove('active', 'boost');
+  for (const key of STICK_KEYS) input[key] = 0;
+}
+renderer.domElement.addEventListener('pointerdown', (event) => {
+  // The pinch listener above has already counted this finger: a second one on the field means zoom, not drive.
+  if (pinchPointers.size > 1) return releaseStick();
+  if (event.pointerType !== 'touch' || stick.pointerId !== null) return;
+  Object.assign(stick, { pointerId: event.pointerId, originX: event.clientX, originY: event.clientY, dx: 0, dy: 0 });
+  stickElement.style.left = `${event.clientX}px`;
+  stickElement.style.top = `${event.clientY}px`;
+  stickKnob.style.transform = '';
+  stickElement.classList.add('active');
+  touchHint.classList.add('done');
+});
+renderer.domElement.addEventListener('pointermove', (event) => {
+  if (event.pointerId !== stick.pointerId) return;
+  const dx = event.clientX - stick.originX;
+  const dy = event.clientY - stick.originY;
+  const clamp = Math.min(1, STICK_RADIUS / (Math.hypot(dx, dy) || 1));
+  stick.dx = dx * clamp;
+  stick.dy = dy * clamp;
+  stickKnob.style.transform = `translate(${stick.dx}px, ${stick.dy}px)`;
+});
+for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+  renderer.domElement.addEventListener(type, (event) => {
+    if (event.pointerId === stick.pointerId) releaseStick();
+  });
+}
+
 const cameraTarget = new THREE.Vector3();
 
 // Fit the sun's shadow box to the ground the camera sees, so shadows reach every edge at any zoom or aspect.
@@ -161,17 +202,22 @@ const VIEW_CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 const viewDirection = new THREE.Vector3();
 const groundCorner = new THREE.Vector3();
 const shadowBounds = new THREE.Box3();
+
+// The ground point under a screen position (normalized device coordinates), for the orthographic camera.
+function groundPointAt(x, y, target) {
+  camera.getWorldDirection(viewDirection);
+  target.set(x, y, -1).unproject(camera);
+  return target.addScaledVector(viewDirection, -target.y / viewDirection.y);
+}
+
 function fitShadowToView() {
   camera.updateMatrixWorld();
   sun.updateMatrixWorld();
   sun.target.updateMatrixWorld();
   sun.shadow.updateMatrices(sun);
-  camera.getWorldDirection(viewDirection);
   shadowBounds.makeEmpty();
   for (const [x, y] of VIEW_CORNERS) {
-    groundCorner.set(x, y, -1).unproject(camera);
-    groundCorner.addScaledVector(viewDirection, -groundCorner.y / viewDirection.y);
-    shadowBounds.expandByPoint(groundCorner.applyMatrix4(sun.shadow.camera.matrixWorldInverse));
+    shadowBounds.expandByPoint(groundPointAt(x, y, groundCorner).applyMatrix4(sun.shadow.camera.matrixWorldInverse));
   }
   Object.assign(sun.shadow.camera, {
     left: shadowBounds.min.x - SHADOW_MARGIN,
@@ -181,6 +227,22 @@ function fitShadowToView() {
   });
   sun.shadow.camera.updateProjectionMatrix();
 }
+const stickScreen = new THREE.Vector3();
+const stickGround = new THREE.Vector3();
+function applyStick() {
+  const push = Math.min(Math.hypot(stick.dx, stick.dy) / STICK_RADIUS, 1);
+  if (push < STICK_DEAD_ZONE) {
+    for (const key of STICK_KEYS) input[key] = 0;
+    return;
+  }
+  // Step from the car's spot on screen in the thumb's direction, and see where that lands on the ground.
+  stickScreen.copy(car.position).project(camera);
+  groundPointAt(stickScreen.x + stick.dx / window.innerWidth, stickScreen.y - stick.dy / window.innerHeight, stickGround);
+  const heading = Math.atan2(stickGround.x - car.position.x, stickGround.z - car.position.z);
+  Object.assign(input, driveToward(carState, heading, push));
+  stickElement.classList.toggle('boost', input.boost === 1);
+}
+
 const timer = new THREE.Timer();
 
 renderer.setAnimationLoop((time) => {
@@ -190,6 +252,7 @@ renderer.setAnimationLoop((time) => {
   const pixelRatio = adaptResolution(frameSeconds);
   if (pixelRatio !== null) renderer.setPixelRatio(pixelRatio);
 
+  if (stick.pointerId !== null) applyStick();
   stepCar(carState, input, dt, WORLD_SIZE / 2 - 2, obstacles);
   car.userData.sync(carState, dt);
   const { hit } = carState;

@@ -13,7 +13,7 @@ A drivable isometric world built with [three.js](https://threejs.org). Drive a l
 - **A grass and dirt plain** with grass tufts and pebbles, in a faceted low-poly style.
 - **A billboard** at the edge of the world that you can drive under.
 - **Zoom** with the mouse wheel, `+`/`-` keys or a pinch, with shadows that cover the whole view.
-- **Touch controls** on phones and tablets.
+- **Touch controls** on phones and tablets: a drag joystick that steers the way your thumb points on screen, plus a DRIFT button.
 
 | Drifting | The billboard |
 | --- | --- |
@@ -25,11 +25,10 @@ A drivable isometric world built with [three.js](https://threejs.org). Drive a l
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
-| Accelerate / brake and reverse | `W` `S` or `↑` `↓` | ▲ ▼ |
-| Steer | `A` `D` or `←` `→` | ◀ ▶ |
-| Boost | `Shift` | BOOST |
-| Handbrake / drift | `Space` | DRIFT |
-| Zoom | Mouse wheel or `+` `-` | Pinch |
+| Drive | `W` `S` or `↑` `↓` to accelerate and reverse, `A` `D` or `←` `→` to steer | Drag anywhere: the car heads the way your thumb points, faster the further you drag |
+| Boost | `Shift` | Push the joystick to its edge |
+| Handbrake / drift | `Space` | Hold DRIFT |
+| Zoom | Mouse wheel or `+` `-` | Pinch with two fingers |
 
 ## Running locally
 
@@ -54,6 +53,7 @@ npm run build    # production build into dist/
 | `src/leaves.js` | Petals that fall when the car hits a tree |
 | `src/tyre-effects.js` | Skid marks and tyre smoke |
 | `src/resolution.js` | Lowers render resolution on slow GPUs to keep the frame rate up |
+| `src/touch-drive.js` | Turns the touch joystick's direction into throttle and steering |
 
 Each module with game logic has a matching `*.test.js` file, run with Node's built-in test runner.
 

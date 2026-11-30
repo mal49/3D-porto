@@ -42,8 +42,10 @@ export function stepCar(state, input, dt, halfSize, obstacles = []) {
   else if (throttle < 0) state.speed -= (state.speed > 0 ? BRAKE : ACCEL) * dt;
   else state.speed = Math.sign(state.speed) * Math.max(0, Math.abs(state.speed) - FRICTION * dt);
   if (input.handbrake) state.speed = Math.sign(state.speed) * Math.max(0, Math.abs(state.speed) - HANDBRAKE * dt);
+  // A partial forward push (touch joystick) lowers the cap; keyboard input is always a full push.
+  const cap = (input.boost ? BOOST_SPEED : MAX_SPEED) * (throttle > 0 ? Math.min(throttle, 1) : 1);
   // Releasing boost above the normal cap coasts down at friction rate instead of snapping.
-  const topSpeed = Math.max(input.boost ? BOOST_SPEED : MAX_SPEED, previousSpeed - FRICTION * dt);
+  const topSpeed = Math.max(cap, previousSpeed - FRICTION * dt);
   state.speed = THREE.MathUtils.clamp(state.speed, MAX_REVERSE, topSpeed);
   // In reverse gear when backing up, and while coasting backward afterwards; a bounce off a trunk doesn't count.
   state.reversing = state.speed < 0 && (throttle < 0 || (throttle === 0 && state.reversing));
