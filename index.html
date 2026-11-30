@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>3D Portfolio</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #f2e8cf; touch-action: none; }
+      canvas { display: block; }
+      #hint {
+        position: fixed; left: 16px; bottom: 16px;
+        font: 14px/1.4 system-ui, sans-serif; color: #5a3e1b;
+        background: rgba(255, 255, 255, 0.6); padding: 8px 12px; border-radius: 8px;
+      }
+      .pad {
+        position: fixed; bottom: calc(20px + env(safe-area-inset-bottom));
+        display: none; gap: 14px; align-items: flex-end;
+      }
+      .pad.left { left: calc(20px + env(safe-area-inset-left)); }
+      .pad.right { right: calc(20px + env(safe-area-inset-right)); }
+      .pad .column { display: flex; flex-direction: column; gap: 14px; }
+      .pad button {
+        width: 68px; height: 68px; border-radius: 50%; border: 2px solid rgba(90, 62, 27, 0.35);
+        background: rgba(255, 255, 255, 0.6); color: #5a3e1b; font: 700 26px/1 system-ui, sans-serif;
+        touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      }
+      .pad button.boost { font-size: 14px; }
+      .pad button.active { background: rgba(255, 255, 255, 0.95); transform: scale(0.94); }
+      @media (pointer: coarse) {
+        .pad { display: flex; }
+        #hint { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="hint">Drive with <b>WASD</b> or <b>arrow keys</b>, hold <b>Shift</b> to boost</div>
+    <div class="pad left">
+      <button data-input="left" aria-label="Steer left">◀</button>
+      <button data-input="right" aria-label="Steer right">▶</button>
+    </div>
+    <div class="pad right">
+      <button class="boost" data-input="boost" aria-label="Boost">BOOST</button>
+      <div class="column">
+        <button data-input="forward" aria-label="Accelerate">▲</button>
+        <button data-input="backward" aria-label="Brake and reverse">▼</button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
