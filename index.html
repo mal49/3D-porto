@@ -33,13 +33,16 @@
     </style>
   </head>
   <body>
-    <div id="hint">Drive with <b>WASD</b> or <b>arrow keys</b>, hold <b>Shift</b> to boost</div>
+    <div id="hint">Drive with <b>WASD</b> or <b>arrow keys</b>, hold <b>Shift</b> to boost, <b>Space</b> to brake or drift, scroll or <b>+</b>/<b>−</b> to zoom</div>
     <div class="pad left">
       <button data-input="left" aria-label="Steer left">◀</button>
       <button data-input="right" aria-label="Steer right">▶</button>
     </div>
     <div class="pad right">
-      <button class="boost" data-input="boost" aria-label="Boost">BOOST</button>
+      <div class="column">
+        <button class="boost" data-input="handbrake" aria-label="Handbrake and drift">DRIFT</button>
+        <button class="boost" data-input="boost" aria-label="Boost">BOOST</button>
+      </div>
       <div class="column">
         <button data-input="forward" aria-label="Accelerate">▲</button>
         <button data-input="backward" aria-label="Brake and reverse">▼</button>

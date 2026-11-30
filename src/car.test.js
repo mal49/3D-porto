@@ -36,10 +36,14 @@ test('does not turn while stationary', () => {
 test('cannot drive through a tree trunk and bounces back', () => {
   const tree = { x: 0, z: 10, radius: 0.6 };
   const s = createCarState();
+  const hits = [];
   for (let i = 0; i < 300; i++) {
     stepCar(s, { ...idle, forward: 1 }, 1 / 60, 50, [tree]);
     assert.ok(s.z + 1.2 + 1.0 + 0.6 <= tree.z + 1e-6, `front passed the trunk at z=${s.z}`);
+    if (s.hit) hits.push(s.hit);
   }
+  assert.equal(hits[0].obstacle, tree, 'reports the trunk it hit');
+  assert.ok(hits[0].speed > 3, `reports impact speed, got ${hits[0].speed}`);
 });
 
 test('slides around a trunk hit off-center instead of sticking', () => {
@@ -53,3 +57,58 @@ test('stops at the world edge', () => {
   assert.equal(s.z, 50);
   assert.equal(s.speed, 0);
 });
+
+test('reverse lights follow reverse gear, not a bounce off a trunk', () => {
+  const s = run(createCarState(), { ...idle, backward: 1 }, 30);
+  assert.ok(s.speed < 0 && s.reversing, 'on while backing up');
+  run(s, idle, 5);
+  assert.ok(s.speed < 0 && s.reversing, 'stays on while coasting backward');
+  run(s, idle, 120);
+  assert.ok(s.speed === 0, 'came to rest');
+  assert.equal(s.reversing, false, 'off once stopped');
+
+  const bounced = createCarState();
+  let lit = false;
+  for (let i = 0; i < 300; i++) {
+    stepCar(bounced, { ...idle, forward: 1 }, 1 / 60, 50, [{ x: 0, z: 10, radius: 0.6 }]);
+    lit ||= bounced.reversing;
+  }
+  assert.equal(lit, false);
+});
+
+test('brake lights show only while the pedal opposes the motion', () => {
+  const s = run(createCarState(), { ...idle, forward: 1 }, 60);
+  assert.equal(s.braking, false, 'off while accelerating');
+  run(s, { ...idle, backward: 1 }, 1);
+  assert.ok(s.speed > 0 && s.braking, 'on while slowing a forward roll');
+  run(s, idle, 1);
+  assert.equal(s.braking, false, 'off when coasting');
+
+  run(s, { ...idle, backward: 1 }, 120);
+  assert.ok(s.speed < 0 && !s.braking, 'off once reversing');
+  run(s, { ...idle, forward: 1 }, 1);
+  assert.ok(s.braking, 'on while stopping a backward roll');
+});
+
+const slipAngle = (s) => Math.abs(Math.atan2(s.slip, s.speed));
+
+test('handbrake in a straight line brakes harder than coasting', () => {
+  const coasting = run(run(createCarState(), { ...idle, forward: 1 }, 60), idle, 30);
+  const braking = run(run(createCarState(), { ...idle, forward: 1 }, 60), { ...idle, handbrake: 1 }, 30);
+  assert.ok(braking.speed < coasting.speed - 3, `handbrake ${braking.speed} vs coast ${coasting.speed}`);
+  assert.ok(braking.braking, 'brake lights on');
+  assert.ok(Math.abs(braking.slip) < 1e-9, 'no slide without steering');
+});
+
+test('handbrake while steering drifts, then grip returns after release', () => {
+  const steering = { ...idle, forward: 1, left: 1 };
+  const gripped = run(run(createCarState(), { ...idle, forward: 1 }, 60), steering, 30);
+  const drifting = run(run(createCarState(), { ...idle, forward: 1 }, 60), { ...steering, handbrake: 1 }, 30);
+  assert.ok(slipAngle(gripped) < 0.15, `normal cornering barely slides (${slipAngle(gripped)} rad)`);
+  assert.ok(slipAngle(drifting) > 0.5, `handbrake turn slides sideways (${slipAngle(drifting)} rad)`);
+  assert.ok(drifting.heading > gripped.heading, 'nose swings round faster than in a gripped turn');
+
+  run(drifting, { ...idle, forward: 1 }, 90);
+  assert.ok(Math.abs(drifting.slip) < 0.1, `slide straightens out after release (slip ${drifting.slip})`);
+});
+

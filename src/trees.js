@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const BARK = new THREE.Color('#6b4226');
-const PINKS = ['#f7a8c4', '#f48fb1', '#fbc4d8', '#ec7ca5'].map((c) => new THREE.Color(c));
+export const PINKS = ['#f7a8c4', '#f48fb1', '#fbc4d8', '#ec7ca5'].map((c) => new THREE.Color(c));
 const UP = new THREE.Vector3(0, 1, 0);
 
 export function seededRandom(seed) {
@@ -13,13 +13,13 @@ export function seededRandom(seed) {
   };
 }
 
-// Rejection sampling: keeps trees apart and leaves the car's spawn area clear.
-export function scatterPoints(rand, count, halfSize, minGap, clearRadius) {
+// Rejection sampling: keeps trees apart and out of every clearing (the car's spawn, the billboard).
+export function scatterPoints(rand, count, halfSize, minGap, clearings) {
   const points = [];
   for (let tries = 0; points.length < count && tries < count * 50; tries++) {
     const x = (rand() * 2 - 1) * halfSize;
     const z = (rand() * 2 - 1) * halfSize;
-    if (Math.hypot(x, z) < clearRadius) continue;
+    if (clearings.some((c) => Math.hypot(c.x - x, c.z - z) < c.radius)) continue;
     if (points.some((p) => Math.hypot(p.x - x, p.z - z) < minGap)) continue;
     points.push({ x, z });
   }
@@ -90,12 +90,12 @@ function instanced(parts, castShadow) {
 }
 
 // All trees share three instanced meshes (wood, blossoms, fallen petals) to keep draw calls flat.
-export function createTrees({ count, halfSize, seed = 7 }) {
+export function createTrees({ count, halfSize, seed = 7, clearings = [] }) {
   const rand = seededRandom(seed);
   const wood = [];
   const blossoms = [];
   const petals = [];
-  const points = scatterPoints(rand, count, halfSize, 5, 8);
+  const points = scatterPoints(rand, count, halfSize, 5, [{ x: 0, z: 0, radius: 8 }, ...clearings]);
   for (const { x, z } of points) {
     const parts = [wood.length, blossoms.length, petals.length];
     buildTree(rand, wood, blossoms, petals);
