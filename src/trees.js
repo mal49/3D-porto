@@ -1,8 +1,14 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const BARK = new THREE.Color('#6b4226');
 export const PINKS = ['#f7a8c4', '#f48fb1', '#fbc4d8', '#ec7ca5'].map((c) => new THREE.Color(c));
 const UP = new THREE.Vector3(0, 1, 0);
+// Two looks over one skeleton: blocky for the overhead view, detailed for the driver's seat. Cameras pick one by layer.
+export const TREE_OVERHEAD_LAYER = 4;
+export const TREE_DETAIL_LAYER = 5;
+const BLOB_VARIANTS = 3;
+const FLECKS_PER_BLOSSOM = 2;
 
 export function seededRandom(seed) {
   return () => {
@@ -74,12 +80,8 @@ function buildTree(rand, wood, blossoms, petals) {
   }
 }
 
-function instanced(parts, castShadow) {
-  const mesh = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ flatShading: true }),
-    parts.length,
-  );
+function instanced(parts, castShadow, geometry = new THREE.BoxGeometry(1, 1, 1)) {
+  const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ flatShading: true }), parts.length);
   parts.forEach(({ matrix, color }, i) => {
     mesh.setMatrixAt(i, matrix);
     mesh.setColorAt(i, color);
@@ -87,6 +89,65 @@ function instanced(parts, castShadow) {
   mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+const onLayer = (layer) => (mesh) => {
+  mesh.layers.set(layer);
+  return mesh;
+};
+
+// A lumpy blossom clump about the size of the unit cube it stands in for; welded first so jitter never opens cracks.
+function blobGeometry(rand) {
+  const geometry = new THREE.IcosahedronGeometry(0.62, 1);
+  geometry.deleteAttribute('normal');
+  geometry.deleteAttribute('uv');
+  const blob = mergeVertices(geometry);
+  const position = blob.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    const bulge = 0.82 + rand() * 0.36;
+    position.setXYZ(i, position.getX(i) * bulge, position.getY(i) * bulge, position.getZ(i) * bulge);
+  }
+  blob.computeVertexNormals();
+  return blob;
+}
+
+// Driver's-seat trees: the same trunks and clumps, but tapered round bark, lumpy blossoms and loose petals around them.
+// They take no part in shadows: the blocky trees, with the same outline, cast those in every view.
+function detailedTrees(wood, blossoms, rand) {
+  const shade = (color, low, high) => color.clone().multiplyScalar(low + rand() * (high - low));
+  const bark = wood.map(({ matrix, color }) => ({ matrix, color: shade(color, 0.75, 1.05) }));
+  const trunks = instanced(bark, false, new THREE.CylinderGeometry(0.36, 0.5, 1, 8));
+
+  const variants = Array.from({ length: BLOB_VARIANTS }, () => []);
+  const flecks = [];
+  const center = new THREE.Vector3();
+  const rotation = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  blossoms.forEach(({ matrix, color }, i) => {
+    variants[i % BLOB_VARIANTS].push({ matrix, color: shade(color, 0.85, 1.08) });
+    matrix.decompose(center, rotation, scale);
+    for (let k = 0; k < FLECKS_PER_BLOSSOM; k++) {
+      const out = new THREE.Vector3(rand() - 0.5, rand() - 0.3, rand() - 0.5).normalize().multiplyScalar(scale.x * (0.55 + rand() * 0.25));
+      const fleck = new THREE.Matrix4().compose(
+        center.clone().add(out),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(rand() * 3, rand() * 3, rand() * 3)),
+        new THREE.Vector3().setScalar(0.6 + rand() * 0.8),
+      );
+      flecks.push({ matrix: fleck, color: shade(color, 0.95, 1.15) });
+    }
+  });
+  const clumps = variants.map((parts) => instanced(parts, false, blobGeometry(rand)));
+  const petals = instanced(flecks, false, new THREE.OctahedronGeometry(0.07, 0));
+  // Seen from the seat you look up at the clumps' undersides, which the green ground light turns muddy mauve;
+  // a soft pink glow keeps them blossom-coloured, like light coming through the petals.
+  for (const mesh of [...clumps, petals]) {
+    mesh.material.emissive.set('#7a2a4a');
+    mesh.material.emissiveIntensity = 0.45;
+  }
+
+  const group = new THREE.Group();
+  group.add(...[trunks, ...clumps, petals].map(onLayer(TREE_DETAIL_LAYER)));
+  return group;
 }
 
 // All trees share three instanced meshes (wood, blossoms, fallen petals) to keep draw calls flat.
@@ -107,7 +168,11 @@ export function createTrees({ count, halfSize, seed = 7, clearings = [] }) {
     [wood, blossoms, petals].forEach((list, k) => list.slice(parts[k]).forEach((p) => p.matrix.premultiply(placement)));
   }
   const group = new THREE.Group();
-  group.add(instanced(wood, true), instanced(blossoms, true), instanced(petals, false));
+  const blocky = [instanced(wood, true), instanced(blossoms, true)].map(onLayer(TREE_OVERHEAD_LAYER));
+  // A separate random stream for the detail, so the layout of every existing tree stays exactly as it was.
+  const detail = detailedTrees(wood, blossoms, seededRandom(seed + 100));
+  group.add(...blocky, instanced(petals, false), detail);
+  group.userData.detail = detail;
   // Only trunks block the car; the canopy sits above its roof. Radius covers the trunk's lean.
   group.userData.colliders = points.map(({ x, z }) => ({ x, z, radius: 0.6 }));
   return group;

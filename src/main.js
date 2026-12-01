@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createCarMesh, createCarState, stepCar, MIRROR_GLASS_LAYER } from './car.js';
-import { createTrees } from './trees.js';
+import { createTrees, TREE_OVERHEAD_LAYER, TREE_DETAIL_LAYER } from './trees.js';
 import { createLeaves } from './leaves.js';
 import { createBillboard } from './billboard.js';
 import { createGround, GROUND_DETAIL_LAYER } from './ground.js';
@@ -379,6 +379,12 @@ function renderMirrors() {
 
 flightCamera.layers.enable(MIRROR_GLASS_LAYER);
 flightCamera.layers.enable(GROUND_DETAIL_LAYER);
+// Blocky trees from overhead and in the small mirrors, detailed ones from the driver's seat. The blocky ones cast
+// every tree shadow: once the shadow camera has an extra layer, three.js uses its layers for the shadow pass.
+camera.layers.enable(TREE_OVERHEAD_LAYER);
+sun.shadow.camera.layers.enable(TREE_OVERHEAD_LAYER);
+for (const { camera: mirrorCamera } of car.userData.mirrors) mirrorCamera.layers.enable(TREE_OVERHEAD_LAYER);
+driverCamera.layers.enable(TREE_DETAIL_LAYER);
 const ISO_DIRECTION = ISO_OFFSET.clone().normalize();
 const overheadSpot = new THREE.Vector3();
 const seatSpot = new THREE.Vector3();
@@ -411,6 +417,9 @@ function viewCamera(dt) {
   flightCamera.lookAt(flightAim.lerpVectors(cameraTarget, seatAim, amount));
   flightCamera.fov = THREE.MathUtils.lerp(FLIGHT_OVERHEAD_FOV, DRIVER_FOV, amount);
   flightCamera.near = THREE.MathUtils.lerp(FLIGHT_NEAR[0], FLIGHT_NEAR[1], amount);
+  // Swap tree looks halfway, while the camera is moving fastest.
+  flightCamera.layers.enable(amount < 0.5 ? TREE_OVERHEAD_LAYER : TREE_DETAIL_LAYER);
+  flightCamera.layers.disable(amount < 0.5 ? TREE_DETAIL_LAYER : TREE_OVERHEAD_LAYER);
   flightCamera.aspect = window.innerWidth / window.innerHeight;
   flightCamera.updateProjectionMatrix();
   return done ? (view === 'driver' ? driverCamera : camera) : flightCamera;
