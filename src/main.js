@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import { createCarMesh, createCarState, stepCar, MIRROR_GLASS_LAYER } from './car.js';
 import { createTrees, TREE_OVERHEAD_LAYER, TREE_DETAIL_LAYER } from './trees.js';
 import { createLeaves } from './leaves.js';
-import { createBillboard } from './billboard.js';
+import { createBillboard, drawAdFace } from './billboard.js';
+import nekolabzLogo from '../assets/intro-ad/nekolabz-logo.png';
 import { createGround, GROUND_DETAIL_LAYER } from './ground.js';
 import { createSkidMarks, createTyreSmoke } from './tyre-effects.js';
 import { createResolutionGovernor } from './resolution.js';
 import { driveToward, stickAsGamepad } from './touch-drive.js';
 import { startTransition, advanceTransition, curvePoint } from './view-transition.js';
+import { createIntro, INTRO_SECONDS, NARRATION, SIRENS_ON, narrationAt } from './intro.js';
+import { createPoliceCar } from './police.js';
+import { createExplosion } from './explosion.js';
+import { createIntroLook } from './intro-look.js';
+import { playIntroSound } from './intro-sound.js';
 
 const WORLD_SIZE = 100;
 const VIEW_SIZE = 30;
@@ -66,6 +72,8 @@ let view = 'overhead';
 let driverness = 0;
 let transition = null;
 const flightCamera = new THREE.PerspectiveCamera(FLIGHT_OVERHEAD_FOV, 1, 0.05, 2000);
+// Intro shots set their own field of view; this one is only the default.
+const introCamera = new THREE.PerspectiveCamera(40, 1, 0.05, 300);
 function resize() {
   const aspect = window.innerWidth / window.innerHeight;
   // Portrait phones: grow the view vertically so at least MIN_VIEW_WIDTH stays visible sideways.
@@ -77,6 +85,10 @@ function resize() {
   camera.updateProjectionMatrix();
   driverCamera.aspect = aspect;
   driverCamera.updateProjectionMatrix();
+  introCamera.aspect = aspect;
+  // Portrait screens widen the intro's shots so they keep a square shot's sideways framing.
+  introCamera.zoom = Math.min(1, aspect);
+  introCamera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 resize();
@@ -96,10 +108,10 @@ scene.add(ground);
 
 // Far corner from the isometric camera, turned to face it head-on.
 const BILLBOARD = { x: -38, z: -38, facing: Math.PI / 4 };
-const billboard = createBillboard({
-  ...BILLBOARD,
-  text: { title: 'YOUR NAME', subtitle: 'Creative Developer', tagline: 'Drive around to explore my work  →' },
-});
+const BILLBOARD_TEXT = { title: 'YOUR NAME', subtitle: 'Creative Developer', tagline: 'Drive around to explore my work  →' };
+// The advert the billboard shows in the intro; `crop` is the logo's ink inside its image, [x, y, width, height].
+const BILLBOARD_AD = { crop: [150, 190, 900, 235], headline: 'Websites & systems, built for you', action: 'DM me  ·  nekolabz.my' };
+const billboard = createBillboard({ ...BILLBOARD, text: BILLBOARD_TEXT });
 scene.add(billboard);
 
 const trees = createTrees({ count: 40, halfSize: WORLD_SIZE / 2 - 4, clearings: [{ x: BILLBOARD.x, z: BILLBOARD.z, radius: 11 }] });
@@ -139,7 +151,7 @@ function setView(next, { animate = true } = {}) {
     applyDriverness(view === 'driver' ? 1 : 0);
   }
 }
-const toggleView = () => setView(view === 'driver' ? 'overhead' : 'driver');
+const toggleView = () => intro || setView(view === 'driver' ? 'overhead' : 'driver');
 window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyC' && !event.repeat) toggleView();
 });
@@ -156,7 +168,8 @@ const KEY_TO_INPUT = {
 const input = { forward: 0, backward: 0, left: 0, right: 0, boost: 0, handbrake: 0 };
 function setKey(event, value) {
   const action = KEY_TO_INPUT[event.code];
-  if (!action) return;
+  // During the intro the script drives.
+  if (!action || (value && intro)) return;
   input[action] = value;
   event.preventDefault();
 }
@@ -177,7 +190,7 @@ for (const button of document.querySelectorAll('[data-input]')) {
 }
 
 let targetZoom = 1;
-const zoomBy = (factor) => (targetZoom = THREE.MathUtils.clamp(targetZoom * factor, MIN_ZOOM, MAX_ZOOM));
+const zoomBy = (factor) => intro || (targetZoom = THREE.MathUtils.clamp(targetZoom * factor, MIN_ZOOM, MAX_ZOOM));
 
 // Trackpad pinch arrives as ctrl+wheel, so preventing the default also stops the browser zooming the page.
 window.addEventListener('wheel', (event) => {
@@ -361,7 +374,126 @@ Promise.all([renderer.compileAsync(scene, camera), compileDriverView()])
     loaded = true;
     loader.classList.add('done');
     loader.addEventListener('transitionend', () => loader.remove(), { once: true });
+    if (new URLSearchParams(location.search).has('intro')) startIntro();
   }));
+
+// Intro: a scripted 30 s of camera cuts over the live scene, played at ?intro and rendered to video by scripts/record-intro.mjs.
+// Opened without a click, browsers keep its music muted.
+const introOverlay = document.getElementById('intro');
+const introCaption = document.getElementById('intro-caption');
+// The intro ends like an old film: "fin", the end.
+document.getElementById('intro-title-name').textContent = 'Fin';
+let intro = null;
+let introStartedAt = 0;
+let introTime = 0;
+let introFocus = null;
+let introLine = -1;
+// Slow motion: the current shot's speed for the car, petals and smoke.
+let simScale = 1;
+let introLook = null;
+// Built on first play: the police cars and the crash, which leave the world when the intro ends.
+let introProps = null;
+let music = null;
+function sizeIntroLook() {
+  introLook?.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
+}
+window.addEventListener('resize', sizeIntroLook);
+function startIntro() {
+  intro = createIntro({ trees: trees.userData.colliders, obstacles, halfSize: WORLD_SIZE / 2 - 2, billboard: BILLBOARD, leaves });
+  introLook ??= createIntroLook(renderer, scene, introCamera);
+  sizeIntroLook();
+  if (!introProps) {
+    introProps = { police: [createPoliceCar(), createPoliceCar()], explosion: createExplosion(), ad: null };
+    const logo = new Image();
+    logo.src = nekolabzLogo;
+    // Until the logo loads the billboard keeps its usual face.
+    logo.decode().then(() => (introProps.ad = drawAdFace({ image: logo, ...BILLBOARD_AD })), () => {});
+  }
+  scene.add(...introProps.police, introProps.explosion);
+  try {
+    music = playIntroSound();
+  } catch (error) {
+    // No Web Audio: the picture still plays, silently.
+    console.warn('Intro sound could not start:', error);
+  }
+  // Wall clock, not summed frame times: frames are clamped and pause in hidden tabs, while the music keeps going.
+  introStartedAt = performance.now();
+  introOverlay.hidden = false;
+  document.body.classList.add('intro-playing');
+  document.getElementById('intro-skip').focus();
+}
+// Animations restart only after a reflow between removing and re-adding the class.
+function replay(element, className) {
+  element.classList.remove(className);
+  void element.offsetWidth;
+  element.classList.add(className);
+}
+// Runs the intro for this frame, between the car's physics step and its mesh sync, so a cut moves the car before it is drawn.
+function introFrame(simDt) {
+  const t = (performance.now() - introStartedAt) / 1000;
+  if (t >= INTRO_SECONDS) return endIntro();
+  intro.stepCops(simDt);
+  const { shot, input: scripted, entered, focus, timeScale, explode } = intro.frame(t, carState, introCamera);
+  Object.assign(input, scripted);
+  introTime = t;
+  introFocus = focus;
+  simScale = timeScale;
+  const { police, explosion } = introProps;
+  intro.cops.forEach((cop, i) => {
+    police[i].visible = cop.visible;
+    if (cop.visible && !cop.crashed) police[i].userData.sync(cop.state, simDt);
+    police[i].userData.setLights(t >= SIRENS_ON && !cop.crashed, t);
+  });
+  if (explode) {
+    explosion.userData.trigger(explode.x, explode.z, police[0], explode.away);
+    leaves.userData.burst(explode.x, explode.z, 160);
+    replay(introOverlay, 'flash');
+  }
+  explosion.userData.update(simDt);
+  if (entered) {
+    applyDriverness(shot.driverness);
+    if (shot.flash) replay(introOverlay, 'flash');
+    billboard.userData.setFace(shot.ad ? introProps.ad : null);
+    introOverlay.classList.toggle('title', Boolean(shot.title));
+  }
+  // Subtitles follow the voice-over, each held for as long as its line is spoken.
+  const line = narrationAt(t);
+  if (line !== introLine && line !== -1) {
+    const { text, from, to } = NARRATION[line];
+    introCaption.textContent = text;
+    introCaption.style.animationDuration = `${to - from + 0.6}s`;
+    replay(introCaption, 'show');
+  }
+  introLine = line;
+  return shot;
+}
+// Shared by the natural end and Skip: hands a clean, parked car and the overhead view to the player.
+function endIntro() {
+  if (!intro) return null;
+  intro = null;
+  simScale = 1;
+  introLine = -1;
+  introProps.explosion.userData.reset();
+  billboard.userData.setFace(null);
+  scene.remove(...introProps.police, introProps.explosion);
+  music?.stop(1.2);
+  music = null;
+  Object.assign(carState, createCarState());
+  Object.keys(input).forEach((k) => (input[k] = 0));
+  setView('overhead', { animate: false });
+  cameraTarget.set(0, 0, 0);
+  targetZoom = 1;
+  camera.zoom = 1;
+  camera.updateProjectionMatrix();
+  introOverlay.classList.add('closing');
+  introOverlay.addEventListener('transitionend', () => (introOverlay.hidden = true), { once: true });
+  document.body.classList.remove('intro-playing');
+  return null;
+}
+document.getElementById('intro-skip').addEventListener('click', endIntro);
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Escape') endIntro();
+});
 
 // Mirrors render after the main view (a frame behind, which is invisible) and reuse its shadow map.
 // Only the driver sees mirror glass; from overhead the mirrors keep their plain dark backs.
@@ -381,6 +513,7 @@ function renderMirrors() {
 
 flightCamera.layers.enable(MIRROR_GLASS_LAYER);
 flightCamera.layers.enable(GROUND_DETAIL_LAYER);
+for (const layer of [MIRROR_GLASS_LAYER, GROUND_DETAIL_LAYER, TREE_DETAIL_LAYER]) introCamera.layers.enable(layer);
 // Blocky trees from overhead and in the small mirrors, detailed ones from the driver's seat. The blocky ones cast
 // every tree shadow: once the shadow camera has an extra layer, three.js uses its layers for the shadow pass.
 camera.layers.enable(TREE_OVERHEAD_LAYER);
@@ -438,22 +571,29 @@ renderer.setAnimationLoop((time) => {
   const dt = Math.min(frameSeconds, 0.05);
   // Startup frames stall on shader compiles; judging the GPU on them would drop resolution on fast machines.
   const pixelRatio = loaded ? adaptResolution(frameSeconds) : null;
-  if (pixelRatio !== null) renderer.setPixelRatio(pixelRatio);
+  if (pixelRatio !== null) {
+    renderer.setPixelRatio(pixelRatio);
+    sizeIntroLook();
+  }
 
-  if (stick.pointerId !== null) applyStick();
+  if (stick.pointerId !== null && !intro) applyStick();
   if (driverness > 0) {
     ground.userData.windTime.value = time / 1000;
     ground.userData.updateDetail(car.position);
   }
-  stepCar(carState, input, dt, WORLD_SIZE / 2 - 2, obstacles);
-  car.userData.sync(carState, dt);
+  const simDt = dt * simScale;
+  stepCar(carState, input, simDt, WORLD_SIZE / 2 - 2, obstacles);
+  const shot = intro && introFrame(simDt);
+  car.userData.sync(carState, simDt);
   const { hit } = carState;
   if (hit && hit.speed > MIN_IMPACT_SPEED && trees.userData.colliders.includes(hit.obstacle)) leaves.userData.burst(hit.obstacle.x, hit.obstacle.z, Math.round(hit.speed * LEAVES_PER_SPEED));
-  leaves.userData.update(dt);
-  skidMarks.userData.update(carState, dt);
-  tyreSmoke.userData.update(carState, dt);
+  leaves.userData.update(simDt);
+  skidMarks.userData.update(carState, simDt);
+  tyreSmoke.userData.update(carState, simDt);
 
-  cameraTarget.lerp(car.position, 1 - Math.exp(-CAMERA_FOLLOW * dt));
+  // In the intro the sun and its shadows follow whatever the shot is about.
+  if (shot) cameraTarget.set(introFocus?.x ?? car.position.x, 0, introFocus?.z ?? car.position.z);
+  else cameraTarget.lerp(car.position, 1 - Math.exp(-CAMERA_FOLLOW * dt));
   camera.position.copy(cameraTarget).add(ISO_OFFSET);
   camera.lookAt(cameraTarget);
   if (Math.abs(camera.zoom - targetZoom) > 1e-3) {
@@ -463,9 +603,10 @@ renderer.setAnimationLoop((time) => {
 
   sun.position.copy(cameraTarget).add(SUN_OFFSET);
   sun.target.position.copy(cameraTarget);
-  const renderCamera = viewCamera(dt);
+  const renderCamera = shot ? (shot.seat ? driverCamera : shot.overhead ? camera : introCamera) : viewCamera(dt);
   fitShadowToView();
 
-  renderer.render(scene, renderCamera);
+  if (shot) introLook.render(renderCamera, introFocus, shot.aperture, introTime);
+  else renderer.render(scene, renderCamera);
   if (driverness > 0) renderMirrors();
 });

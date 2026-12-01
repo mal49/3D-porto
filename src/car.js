@@ -422,7 +422,8 @@ function buildInterior(rearViewMirror, reverseCamera) {
   return { interior, wheel, needle, reverseFeed, clock, aimGuides };
 }
 
-export function createCarMesh() {
+// `paint` recolours the body, e.g. for the intro's police cars.
+export function createCarMesh({ paint = PAINT } = {}) {
   const car = new THREE.Group();
   const rearViewMirror = createMirror(256, 64, [0, 1.81, 0.2], 0, 14);
   // Wide-angle reverse camera above the number plate, tilted down at the ground behind.
@@ -434,15 +435,15 @@ export function createCarMesh() {
 
   car.add(profile(
     [[-2.15, 0.5], [2.1, 0.5], [2.2, 0.65], [2.2, 1.0], [2.05, 1.12], [0.9, 1.22], [-2.1, 1.22], [-2.2, 1.12], [-2.2, 0.6]],
-    2.0, PAINT,
+    2.0, paint,
   ));
-  car.add(profile([[0.9, 1.2], [0.15, 1.95], [-1.75, 1.95], [-2.05, 1.2]], 1.7, PAINT));
+  car.add(profile([[0.9, 1.2], [0.15, 1.95], [-1.75, 1.95], [-2.05, 1.2]], 1.7, paint));
   // Windshield + rear glass: narrower than the cabin so white A/C pillars frame it.
   car.add(profile([[0.91, 1.22], [0.25, 1.88], [-1.8, 1.88], [-2.06, 1.25]], 1.56, GLASS));
   // Side glass: inset from the slopes, slightly wider than the cabin.
   car.add(profile([[0.68, 1.3], [0.17, 1.82], [-1.68, 1.82], [-1.88, 1.3]], 1.72, GLASS));
   // Window pillars, modelled as bars across the cabin: fine from outside, but from the seat they wall off the rear view.
-  const cabinBars = [-0.5, -1.45].map((z) => box(1.74, 0.55, 0.1, PAINT, [0, 1.56, z]));
+  const cabinBars = [-0.5, -1.45].map((z) => box(1.74, 0.55, 0.1, paint, [0, 1.56, z]));
   car.add(...cabinBars);
 
   car.add(box(2.02, 0.3, 4.42, TRIM, [0, 0.5, 0]));

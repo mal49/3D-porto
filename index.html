@@ -91,6 +91,50 @@
       }
       #loader.failed .blossom { animation: none; filter: grayscale(1); opacity: 0.6; }
       #loader.failed .bar { display: none; }
+      .intro-playing .controls, .intro-playing .pad { visibility: hidden; }
+      .intro-skip:focus-visible { outline: 3px solid #ec7ca5; outline-offset: 3px; }
+      /* Bars crop the screen to 2.39:1, the anamorphic widescreen frame. */
+      .intro {
+        --bar: max(0px, calc((100vh - 100vw / 2.39) / 2));
+        position: fixed; inset: 0; z-index: 5; overflow: hidden; transition: opacity 1s ease;
+      }
+      .intro.closing { opacity: 0; pointer-events: none; }
+      /* Letterbox bars and a soft vignette for the film look. */
+      .intro::before, .intro::after {
+        content: ''; position: absolute; left: 0; right: 0; height: var(--bar); background: #000; z-index: 1;
+      }
+      .intro::before { top: 0; }
+      .intro::after { bottom: 0; }
+      .intro .fade-in { position: absolute; inset: 0; pointer-events: none; background: #000; animation: intro-fade-in 2.2s ease-in both; }
+      @keyframes intro-fade-in { from { opacity: 1; } to { opacity: 0; } }
+      .intro-caption {
+        position: absolute; left: 16px; right: 16px; bottom: calc(var(--bar) + 48px); margin: 0; z-index: 2; opacity: 0;
+        color: #f6efe2; text-align: center; font: italic 400 clamp(15px, 2vw, 22px)/1.3 Georgia, 'Times New Roman', serif;
+        letter-spacing: 0.03em; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7);
+      }
+      /* Its duration is set per line, to match how long the line is spoken. */
+      .intro-caption.show { animation: intro-caption 3s ease both; }
+      @keyframes intro-caption { 0% { opacity: 0; } 12%, 88% { opacity: 0.92; } 100% { opacity: 0; } }
+      .intro-title {
+        /* Lifted above centre, clear of the car the overhead view is centred on. */
+        position: absolute; inset: 0 0 26vh; display: grid; place-content: center; text-align: center; z-index: 2; opacity: 0;
+        color: #fbf3e4; pointer-events: none;
+      }
+      .intro.title .intro-title { animation: intro-title 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+      .intro.title .intro-title { background: radial-gradient(ellipse 60% 45% at center, rgba(18, 12, 8, 0.55), transparent); }
+      .intro-title h1 {
+        margin: 0; font: 400 clamp(34px, 7vw, 92px)/1 Georgia, 'Times New Roman', serif; letter-spacing: 0.22em;
+        text-transform: uppercase; text-indent: 0.22em; text-shadow: 0 2px 24px rgba(0, 0, 0, 0.6);
+      }
+      @keyframes intro-title { from { opacity: 0; letter-spacing: 0.5em; filter: blur(8px); } to { opacity: 1; filter: none; } }
+      .intro-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 2; }
+      .intro.flash .intro-flash { animation: intro-flash 0.7s ease-out; }
+      @keyframes intro-flash { from { opacity: 0.9; } to { opacity: 0; } }
+      .intro-skip {
+        position: absolute; z-index: 3; right: calc(16px + env(safe-area-inset-right)); bottom: calc(var(--bar) + 12px);
+        padding: 8px 14px; border-radius: 18px; cursor: pointer; color: #fff; background: rgba(18, 12, 8, 0.5);
+        border: 1.5px solid rgba(255, 255, 255, 0.7); font: 700 12px/1 system-ui, sans-serif; letter-spacing: 0.08em; text-transform: uppercase;
+      }
       @keyframes loader-spin { to { transform: rotate(360deg); } }
       @keyframes loader-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
       @media (prefers-reduced-motion: reduce) {
@@ -126,6 +170,13 @@
           'The 3D world could not start. Try reloading, or a browser with WebGL (hardware acceleration) turned on.';
       }, true);
     </script>
+    <div id="intro" class="intro" hidden>
+      <div class="fade-in"></div>
+      <p id="intro-caption" class="intro-caption" aria-live="polite"></p>
+      <div class="intro-title"><h1 id="intro-title-name"></h1></div>
+      <div class="intro-flash"></div>
+      <button id="intro-skip" class="intro-skip">Skip intro <span aria-hidden="true">⏭</span></button>
+    </div>
     <aside id="controls" class="controls" aria-label="Controls">
       <button id="controls-toggle" class="controls-toggle" aria-expanded="true" aria-controls="controls-body">
         Controls <span class="chevron" aria-hidden="true">▾</span>

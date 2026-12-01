@@ -85,6 +85,38 @@ function drawFace({ title, subtitle, tagline }) {
   return texture;
 }
 
+// An advert face: a logo (cropped to `crop`, [x, y, w, h] of the image) over a two-line call to action.
+// Everything sits in the top four fifths: from below, the catwalk in front hides the bottom of the panel.
+export function drawAdFace({ image, crop, headline, action }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = TEXTURE_WIDTH;
+  canvas.height = Math.round((TEXTURE_WIDTH * PANEL_HEIGHT) / PANEL_WIDTH);
+  const ctx = canvas.getContext('2d');
+  const { width, height } = canvas;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#0c1b3a';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(40, 40, width - 80, height - 80);
+
+  const [sx, sy, sw, sh] = crop;
+  const logoWidth = 1250;
+  const logoHeight = (logoWidth * sh) / sw;
+  ctx.drawImage(image, sx, sy, sw, sh, (width - logoWidth) / 2, 85, logoWidth, logoHeight);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#0c1b3a';
+  ctx.font = '600 70px system-ui, sans-serif';
+  ctx.fillText(headline, width / 2, 500, width - 200);
+  ctx.fillStyle = '#1f6bff';
+  ctx.font = '800 92px system-ui, sans-serif';
+  ctx.fillText(action, width / 2, 625, width - 200);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
 // Faces +Z before `facing` is applied; the panel's bottom edge sits at POST_HEIGHT, high enough to drive under.
 export function createBillboard({ text, x, z, facing }) {
   const billboard = new THREE.Group();
@@ -105,6 +137,11 @@ export function createBillboard({ text, x, z, facing }) {
   face.position.set(0, panelY, 0.16);
   face.receiveShadow = true;
   billboard.add(face);
+  // Swaps the printed face, e.g. for the intro's advert; null puts the name back.
+  billboard.userData.setFace = (texture) => {
+    face.material.map = face.material.emissiveMap = texture ?? faceTexture;
+    face.material.needsUpdate = true;
+  };
 
   billboard.add(box(PANEL_WIDTH + 0.5, 0.12, 1.1, STEEL, [0, POST_HEIGHT - 0.3, 0.6]));
   for (let x = -6; x <= 6; x += 2) billboard.add(box(0.06, 0.7, 0.06, STEEL, [x, POST_HEIGHT + 0.05, 1.1]));
