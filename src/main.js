@@ -3,10 +3,11 @@ import { createCarMesh, createCarState, stepCar, MIRROR_GLASS_LAYER } from './ca
 import { createTrees } from './trees.js';
 import { createLeaves } from './leaves.js';
 import { createBillboard } from './billboard.js';
-import { createGround } from './ground.js';
+import { createGround, GROUND_DETAIL_LAYER } from './ground.js';
 import { createSkidMarks, createTyreSmoke } from './tyre-effects.js';
 import { createResolutionGovernor } from './resolution.js';
 import { driveToward, stickAsGamepad } from './touch-drive.js';
+import { startTransition, advanceTransition, curvePoint } from './view-transition.js';
 
 const WORLD_SIZE = 100;
 const VIEW_SIZE = 30;
@@ -26,7 +27,17 @@ const SUN_OFFSET = new THREE.Vector3(30, 60, 20);
 const SHADOW_MARGIN = 8;
 // Driver view: shadows cover this patch of ground around the car, as [sideways, ahead] corners; fog hides beyond it.
 const DRIVER_SHADOW_AREA = [[-8, -6], [8, -6], [35, 50], [-35, 50]];
-const DRIVER_FOG = new THREE.Fog('#f2e8cf', 30, 80);
+// One fog, always on (so no shader swap mid-flight): out of sight overhead, closing in to 30-80 in the driver's seat.
+const FOG = new THREE.Fog('#f2e8cf', 400, 500);
+const FOG_OVERHEAD = [400, 500];
+const FOG_DRIVER = [30, 80];
+// Camera flight between views: swings down behind the car, then drops through the roof into the seat.
+const TRANSITION_SECONDS = 1.2;
+// Field of view for the flight's overhead end; the start distance is chosen so it frames like the orthographic view.
+const FLIGHT_OVERHEAD_FOV = 30;
+const DRIVER_FOV = 72;
+const CHASE_BEHIND = 9;
+const CHASE_ABOVE = 4.5;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // Above 1.5 the extra pixels cost far more GPU time than they add sharpness to flat-shaded shapes.
@@ -44,10 +55,14 @@ scene.background = new THREE.Color('#f2e8cf');
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
 // Driver's seat: left side of the cabin at seated head height, looking down the bonnet (+Z) with a slight downward tilt.
 // The body shell's faces point outward, so from inside they are culled and the cockpit model shows instead.
-const driverCamera = new THREE.PerspectiveCamera(72, 1, 0.05, 200);
+const driverCamera = new THREE.PerspectiveCamera(DRIVER_FOV, 1, 0.05, 200);
 driverCamera.position.set(0.4, 1.62, -0.35);
 driverCamera.rotation.set(-0.08, Math.PI, 0, 'YXZ');
 let view = 'overhead';
+// 0 overhead ... 1 driver's seat; eases during a flight and drives fog, cockpit, grass, mirrors and shadow area.
+let driverness = 0;
+let transition = null;
+const flightCamera = new THREE.PerspectiveCamera(FLIGHT_OVERHEAD_FOV, 1, 0.05, 1000);
 function resize() {
   const aspect = window.innerWidth / window.innerHeight;
   // Portrait phones: grow the view vertically so at least MIN_VIEW_WIDTH stays visible sideways.
@@ -73,7 +88,8 @@ sun.shadow.normalBias = 0.04;
 Object.assign(sun.shadow.camera, { near: 1, far: 200 });
 scene.add(sun, sun.target);
 
-scene.add(createGround({ size: WORLD_SIZE }));
+const ground = createGround({ size: WORLD_SIZE });
+scene.add(ground);
 
 // Far corner from the isometric camera, turned to face it head-on.
 const BILLBOARD = { x: -38, z: -38, facing: Math.PI / 4 };
@@ -100,11 +116,25 @@ car.add(driverCamera);
 scene.add(car);
 
 const viewButton = document.getElementById('view-toggle');
-function setView(next) {
+scene.fog = FOG;
+function applyDriverness(amount) {
+  driverness = amount;
+  // The cockpit and grass stay on for the whole flight, so they are already there when the camera drops into the seat.
+  car.userData.setCockpit(amount > 0);
+  ground.userData.detail.visible = amount > 0;
+  FOG.near = THREE.MathUtils.lerp(FOG_OVERHEAD[0], FOG_DRIVER[0], amount);
+  FOG.far = THREE.MathUtils.lerp(FOG_OVERHEAD[1], FOG_DRIVER[1], amount);
+}
+// Controls switch at once; the camera flies there unless `animate` is off (used for shader pre-compiling).
+function setView(next, { animate = true } = {}) {
   view = next;
-  scene.fog = view === 'driver' ? DRIVER_FOG : null;
-  car.userData.setCockpit(view === 'driver');
   viewButton.setAttribute('aria-pressed', String(view === 'driver'));
+  if (animate) {
+    transition = startTransition(transition, view === 'driver');
+  } else {
+    transition = null;
+    applyDriverness(view === 'driver' ? 1 : 0);
+  }
 }
 const toggleView = () => setView(view === 'driver' ? 'overhead' : 'driver');
 window.addEventListener('keydown', (event) => {
@@ -269,7 +299,7 @@ function fitShadowToView() {
   sun.target.updateMatrixWorld();
   sun.shadow.updateMatrices(sun);
   shadowBounds.makeEmpty();
-  if (view === 'driver') {
+  if (driverness > 0.6) {
     const sin = Math.sin(carState.heading);
     const cos = Math.cos(carState.heading);
     for (const [side, ahead] of DRIVER_SHADOW_AREA) {
@@ -313,8 +343,15 @@ function applyStick() {
 // Reveal the world once shaders are compiled and a first frame is on screen, so it opens without a stutter.
 const loader = document.getElementById('loader');
 let loaded = false;
-renderer
-  .compileAsync(scene, camera)
+// Compile the driver's seat too (fog, cockpit, grass), so the first switch to it does not stutter.
+// Only the visible scene is compiled, and that happens synchronously inside the call, so the view flips back at once.
+function compileDriverView() {
+  setView('driver', { animate: false });
+  const compiled = renderer.compileAsync(scene, driverCamera);
+  setView('overhead', { animate: false });
+  return compiled;
+}
+Promise.all([renderer.compileAsync(scene, camera), compileDriverView()])
   // A failed pre-compile is not fatal: the first render compiles the same shaders, just less smoothly.
   .catch(() => {})
   .then(() => requestAnimationFrame(() => {
@@ -326,6 +363,7 @@ renderer
 // Mirrors render after the main view (a frame behind, which is invisible) and reuse its shadow map.
 // Only the driver sees mirror glass; from overhead the mirrors keep their plain dark backs.
 driverCamera.layers.enable(MIRROR_GLASS_LAYER);
+driverCamera.layers.enable(GROUND_DETAIL_LAYER);
 function renderMirrors() {
   renderer.shadowMap.autoUpdate = false;
   for (const { camera: mirrorCamera, target } of car.userData.mirrors) {
@@ -334,6 +372,44 @@ function renderMirrors() {
   }
   renderer.setRenderTarget(null);
   renderer.shadowMap.autoUpdate = true;
+}
+
+flightCamera.layers.enable(MIRROR_GLASS_LAYER);
+flightCamera.layers.enable(GROUND_DETAIL_LAYER);
+const ISO_DIRECTION = ISO_OFFSET.clone().normalize();
+const overheadSpot = new THREE.Vector3();
+const seatSpot = new THREE.Vector3();
+const seatTurn = new THREE.Quaternion();
+const chaseSpot = new THREE.Vector3();
+const seatAim = new THREE.Vector3();
+const flightAim = new THREE.Vector3();
+// Advances any camera flight and returns the camera to draw this frame.
+function viewCamera(dt) {
+  if (!transition) return view === 'driver' ? driverCamera : camera;
+  const { driverness: amount, done } = advanceTransition(transition, dt, TRANSITION_SECONDS);
+  applyDriverness(amount);
+  if (done) transition = null;
+
+  // Overhead end: a perspective camera far enough along the isometric line to frame what the orthographic one shows.
+  const viewHeight = (camera.top - camera.bottom) / camera.zoom;
+  overheadSpot.copy(cameraTarget).addScaledVector(ISO_DIRECTION, viewHeight / 2 / Math.tan(THREE.MathUtils.degToRad(FLIGHT_OVERHEAD_FOV / 2)));
+  car.updateMatrixWorld();
+  driverCamera.getWorldPosition(seatSpot);
+  driverCamera.getWorldQuaternion(seatTurn);
+  // Bend the path behind the car, so the camera arrives from the back like a chase camera rather than through the windscreen.
+  chaseSpot.set(
+    car.position.x - Math.sin(carState.heading) * CHASE_BEHIND,
+    CHASE_ABOVE,
+    car.position.z - Math.cos(carState.heading) * CHASE_BEHIND,
+  );
+  curvePoint(overheadSpot, chaseSpot, seatSpot, amount, flightCamera.position);
+  // Aim (never roll) at a point sliding from the car, where the overhead camera looks, to straight ahead of the seat.
+  seatAim.set(0, 0, -10).applyQuaternion(seatTurn).add(seatSpot);
+  flightCamera.lookAt(flightAim.lerpVectors(cameraTarget, seatAim, amount));
+  flightCamera.fov = THREE.MathUtils.lerp(FLIGHT_OVERHEAD_FOV, DRIVER_FOV, amount);
+  flightCamera.aspect = window.innerWidth / window.innerHeight;
+  flightCamera.updateProjectionMatrix();
+  return done ? (view === 'driver' ? driverCamera : camera) : flightCamera;
 }
 
 const timer = new THREE.Timer();
@@ -347,6 +423,10 @@ renderer.setAnimationLoop((time) => {
   if (pixelRatio !== null) renderer.setPixelRatio(pixelRatio);
 
   if (stick.pointerId !== null) applyStick();
+  if (driverness > 0) {
+    ground.userData.windTime.value = time / 1000;
+    ground.userData.updateDetail(car.position);
+  }
   stepCar(carState, input, dt, WORLD_SIZE / 2 - 2, obstacles);
   car.userData.sync(carState, dt);
   const { hit } = carState;
@@ -365,8 +445,9 @@ renderer.setAnimationLoop((time) => {
 
   sun.position.copy(cameraTarget).add(SUN_OFFSET);
   sun.target.position.copy(cameraTarget);
+  const renderCamera = viewCamera(dt);
   fitShadowToView();
 
-  renderer.render(scene, view === 'driver' ? driverCamera : camera);
-  if (view === 'driver') renderMirrors();
+  renderer.render(scene, renderCamera);
+  if (driverness > 0) renderMirrors();
 });
