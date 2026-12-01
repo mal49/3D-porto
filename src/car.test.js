@@ -133,3 +133,13 @@ test('cockpit: hidden until shown, wheel turns with the steering, speedometer fo
   for (let i = 0; i < 60; i++) car.userData.sync(s, 1 / 60);
   assert.ok(wheel.rotation.z < -1, 'steering left spins it back the other way');
 });
+
+test('steering winds in over a fifth of a second instead of snapping to full lock', () => {
+  const s = run(createCarState(), { ...idle, forward: 1 }, 60);
+  stepCar(s, { ...idle, forward: 1, left: 1 }, 1 / 60, 50);
+  assert.ok(s.steer > 0 && s.steer < 0.1, `first frame is a light touch (${s.steer.toFixed(2)})`);
+  run(s, { ...idle, forward: 1, left: 1 }, 12);
+  assert.equal(s.steer, 1, 'full lock after 0.2s');
+  run(s, { ...idle, forward: 1 }, 6);
+  assert.ok(s.steer > 0.4 && s.steer < 0.7, `lets go gradually too (${s.steer.toFixed(2)})`);
+});

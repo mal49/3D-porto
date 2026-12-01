@@ -7,6 +7,8 @@ const ACCEL = 18;
 const BRAKE = 30;
 const FRICTION = 8;
 const TURN_RATE = 2.4;
+// Steering winds toward the input instead of snapping: 0 to full lock in 1/STEER_RATE seconds.
+const STEER_RATE = 5;
 const WHEEL_RADIUS = 0.45;
 const MAX_STEER_ANGLE = 0.5;
 const WHEEL_X = 0.92;
@@ -50,7 +52,8 @@ export function stepCar(state, input, dt, halfSize, obstacles = []) {
   // In reverse gear when backing up, and while coasting backward afterwards; a bounce off a trunk doesn't count.
   state.reversing = state.speed < 0 && (throttle < 0 || (throttle === 0 && state.reversing));
 
-  state.steer = input.left - input.right;
+  const steerTarget = input.left - input.right;
+  state.steer += THREE.MathUtils.clamp(steerTarget - state.steer, -STEER_RATE * dt, STEER_RATE * dt);
   const turn = state.steer * TURN_RATE * dt * THREE.MathUtils.clamp(state.speed / MAX_SPEED, -1, 1) * (input.handbrake ? HANDBRAKE_TURN : 1);
   state.heading += turn;
   // The body turns but momentum doesn't: re-express the velocity in the new heading's frame.
