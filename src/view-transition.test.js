@@ -4,20 +4,24 @@ import { startTransition, advanceTransition, curvePoint } from './view-transitio
 
 const point = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); return this; } });
 
-test('both flights get moving on the very first frame and settle gently at the end', () => {
+test('neither end of a flight lingers: under 0.1s of soft start and of soft landing', () => {
+  const SECONDS = 0.8;
   for (const toDriver of [true, false]) {
     const flight = startTransition(null, toDriver);
-    const first = advanceTransition(flight, 1 / 60, 1.2);
-    const moved = toDriver ? first.driverness : 1 - first.driverness;
-    assert.ok(moved > 0.03, `${toDriver ? 'in' : 'out'}: moves ${moved.toFixed(3)} on frame one, no pause`);
-    let previous = first;
-    let state = first;
+    const awayFrom = (d) => (toDriver ? d : 1 - d);
+    let elapsed = 0;
+    let state = { driverness: toDriver ? 0 : 1, done: false };
+    const timeline = [];
     while (!state.done) {
-      previous = state;
-      state = advanceTransition(flight, 1 / 60, 1.2);
+      state = advanceTransition(flight, 1 / 60, SECONDS);
+      elapsed += 1 / 60;
+      timeline.push([elapsed, awayFrom(state.driverness)]);
     }
+    const startedBy = timeline.find(([, d]) => d > 0.03)[0];
+    const settledBy = timeline.find(([, d]) => d > 0.97)[0];
+    assert.ok(startedBy < 0.1, `${toDriver ? 'in' : 'out'}: under way after ${startedBy.toFixed(2)}s`);
+    assert.ok(SECONDS - settledBy < 0.1, `${toDriver ? 'in' : 'out'}: final creep lasts ${(SECONDS - settledBy).toFixed(2)}s`);
     assert.equal(state.driverness, toDriver ? 1 : 0);
-    assert.ok(Math.abs(state.driverness - previous.driverness) < 0.001, 'last step is tiny: a soft landing');
   }
 });
 

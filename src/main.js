@@ -32,9 +32,12 @@ const FOG = new THREE.Fog('#f2e8cf', 400, 500);
 const FOG_OVERHEAD = [400, 500];
 const FOG_DRIVER = [30, 80];
 // Camera flight between views: swings down behind the car, then drops through the roof into the seat.
-const TRANSITION_SECONDS = 1.2;
-// Field of view for the flight's overhead end; the start distance is chosen so it frames like the orthographic view.
-const FLIGHT_OVERHEAD_FOV = 30;
+const TRANSITION_SECONDS = 0.8;
+// Field of view at the flight's overhead end, from far enough back to frame like the orthographic view.
+// Narrow, so the perspective there is nearly flat and the hand-over to the isometric camera does not visibly snap.
+const FLIGHT_OVERHEAD_FOV = 12;
+// Near clip eases with the flight: far out, a larger near plane keeps ground details from depth-fighting.
+const FLIGHT_NEAR = [2, 0.05];
 const DRIVER_FOV = 72;
 const CHASE_BEHIND = 9;
 const CHASE_ABOVE = 4.5;
@@ -62,7 +65,7 @@ let view = 'overhead';
 // 0 overhead ... 1 driver's seat; eases during a flight and drives fog, cockpit, grass, mirrors and shadow area.
 let driverness = 0;
 let transition = null;
-const flightCamera = new THREE.PerspectiveCamera(FLIGHT_OVERHEAD_FOV, 1, 0.05, 1000);
+const flightCamera = new THREE.PerspectiveCamera(FLIGHT_OVERHEAD_FOV, 1, 0.05, 2000);
 function resize() {
   const aspect = window.innerWidth / window.innerHeight;
   // Portrait phones: grow the view vertically so at least MIN_VIEW_WIDTH stays visible sideways.
@@ -407,6 +410,7 @@ function viewCamera(dt) {
   seatAim.set(0, 0, -10).applyQuaternion(seatTurn).add(seatSpot);
   flightCamera.lookAt(flightAim.lerpVectors(cameraTarget, seatAim, amount));
   flightCamera.fov = THREE.MathUtils.lerp(FLIGHT_OVERHEAD_FOV, DRIVER_FOV, amount);
+  flightCamera.near = THREE.MathUtils.lerp(FLIGHT_NEAR[0], FLIGHT_NEAR[1], amount);
   flightCamera.aspect = window.innerWidth / window.innerHeight;
   flightCamera.updateProjectionMatrix();
   return done ? (view === 'driver' ? driverCamera : camera) : flightCamera;
