@@ -19,6 +19,29 @@ test('grass tufts grow only on grass and pebbles lie only on dirt', () => {
   assert.ok(pebbles.userData.spots.every(({ x, z }) => soil(x, z) === 'dirt'));
 });
 
+test('driver-view detail: dense grass on grass only, small stones on dirt only, hidden until shown', () => {
+  const { soil, detail, blades, stones, windTime } = createGround({ size: 100 }).userData;
+  assert.equal(detail.visible, false, 'not drawn from overhead');
+  assert.ok(blades.userData.spots.length > 35000, `blade count ${blades.userData.spots.length}`);
+  const instances = blades.children.reduce((sum, chunk) => sum + chunk.count, 0);
+  assert.equal(instances, blades.userData.spots.length, 'chunking keeps every blade');
+  assert.ok(blades.userData.spots.every(({ x, z }) => soil(x, z) === 'grass'));
+  assert.ok(stones.userData.spots.every(({ x, z }) => soil(x, z) === 'dirt'));
+  assert.equal(typeof windTime.value, 'number');
+});
+
+test('only grass chunks near the viewer are drawn', () => {
+  const { blades, updateDetail } = createGround({ size: 100 }).userData;
+  const viewerAt = (x, z) => ({ x, y: 0, z });
+  const drawn = () => blades.children.filter((chunk) => chunk.visible).length;
+  updateDetail(viewerAt(-45, -45));
+  const corner = drawn();
+  assert.ok(corner > 0 && corner < blades.children.length * 0.4, `${corner} of ${blades.children.length} chunks drawn from a corner`);
+  const nearCorner = blades.children.filter((chunk) => chunk.visible);
+  updateDetail(viewerAt(45, 45));
+  assert.ok(nearCorner.every((chunk) => !chunk.visible), 'chunks by the far corner are dropped from the opposite corner');
+});
+
 test('the ground is one textured quad whose texture follows the soil', () => {
   const ground = createGround({ size: 100 });
   const plane = ground.children.find((child) => child.material.map);
