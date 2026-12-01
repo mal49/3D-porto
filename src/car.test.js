@@ -126,6 +126,29 @@ test('cockpit: hidden until shown, wheel turns with the steering, speedometer fo
   car.userData.sync({ ...createCarState(), reversing: true }, 1 / 60);
   assert.equal(reverseFeed.visible, true, 'reverse camera shows while reversing');
   assert.ok(car.userData.reverseCamera.camera.parent === car, 'reverse camera rides on the car');
+  const { clock } = interior.userData;
+  assert.equal(clock.clock.visible, false, 'reverse feed replaces the clock while reversing');
+  car.userData.sync({ ...createCarState(), reversing: false }, 1 / 60, new Date(2026, 0, 1, 9, 5, 2));
+  assert.equal(clock.clock.visible, true, 'clock shows when the camera is off');
+  const lit = (digit) => Object.entries(clock.digits[digit]).filter(([, s]) => s.visible).map(([n]) => n).sort().join('');
+  assert.deepEqual([0, 1, 2, 3].map(lit), ['abcdef', 'abcdfg', 'abcdef', 'acdfg'], 'reads 09:05');
+  assert.equal(clock.colon.visible, true, 'colon on for even seconds');
+  car.userData.sync({ ...createCarState(), reversing: false }, 1 / 60, new Date(2026, 0, 1, 23, 47, 3));
+  assert.deepEqual([0, 1, 2, 3].map(lit), ['abdeg', 'abcdg', 'bcfg', 'abc'], 'reads 23:47');
+  assert.equal(clock.colon.visible, false, 'colon blinks off on odd seconds');
+  const [hoursTens, , , minutesOnes] = clock.digits;
+  assert.ok(hoursTens.a.position.x > minutesOnes.a.position.x, "first digit sits on the screen's +x side, the driver's left");
+  assert.ok(hoursTens.b.position.x < hoursTens.f.position.x, "segment b (driver's right) is on the -x side of its digit");
+
+  const { points, horizonY } = reverseFeed.userData.guides;
+  assert.ok(points.length >= 12);
+  for (const { x, y } of points) {
+    assert.ok(Math.abs(x) <= 0.16 && Math.abs(y) <= 0.09, `guide point (${x.toFixed(3)}, ${y.toFixed(3)}) is on the screen`);
+    assert.ok(y < horizonY, `guide point at y=${y.toFixed(3)} sits below the horizon (${horizonY.toFixed(3)}), on the ground`);
+  }
+  const [nearLeft, farLeft] = points;
+  const [nearRight, farRight] = points.slice(3);
+  assert.ok(Math.abs(farLeft.x - farRight.x) < Math.abs(nearLeft.x - nearRight.x), 'rails converge into the distance');
   const { wheel, needle: gaugeNeedle } = interior.userData;
   const idleNeedle = gaugeNeedle.rotation.z;
 

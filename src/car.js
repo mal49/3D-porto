@@ -195,8 +195,70 @@ function beam(from, to, thickness, mat) {
   return m;
 }
 
+// Parking guides are real ground points behind the bumper, projected through the reverse camera,
+// so in the picture they lie on the ground and converge into the distance like a real backup display.
+const GUIDE_BANDS = [['#e04848', 0.8, 1.4], ['#f2c14e', 1.4, 2.4], ['#3fbf5f', 2.4, 4.0]];
+const GUIDE_HALF_WIDTH = 0.95;
+const GUIDE_TICK = 0.25;
+const REAR_BUMPER_Z = -2.21;
+const SCREEN_SIZE = [0.32, 0.18];
+
+// Where a ground point (sideways x, distance behind the bumper) lands on the screen, in the screen's own units.
+function groundOnScreen(camera) {
+  camera.updateMatrix();
+  const toCamera = camera.matrix.clone().invert();
+  return (x, distance) => {
+    const p = new THREE.Vector3(x, 0, REAR_BUMPER_Z - distance).applyMatrix4(toCamera).applyMatrix4(camera.projectionMatrix);
+    return new THREE.Vector2((p.x * SCREEN_SIZE[0]) / 2, (p.y * SCREEN_SIZE[1]) / 2);
+  };
+}
+
+function screenLine(a, b, material) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.004, a.distanceTo(b), 0.001), material);
+  mesh.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, -0.002);
+  mesh.rotation.z = Math.atan2(-(b.x - a.x), b.y - a.y);
+  return mesh;
+}
+
+// Seven-segment clock for the dash screen while the reverse camera is off. Segment spots are [x, y, direction]
+// as the driver reads them; the screen faces back toward the driver, so its +x is the driver's left and x is flipped.
+const SEGMENT_LAYOUT = { a: [0, 1, 'h'], b: [1, 0.5, 'v'], c: [1, -0.5, 'v'], d: [0, -1, 'h'], e: [-1, -0.5, 'v'], f: [-1, 0.5, 'v'], g: [0, 0, 'h'] };
+const DIGIT_SEGMENTS = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg', 'acdefg', 'abc', 'abcdefg', 'abcdfg'];
+// Digit centres from the driver's left to right: H H : M M.
+const DIGIT_X = [-0.095, -0.045, 0.045, 0.095];
+
+function dashClock() {
+  const clock = new THREE.Group();
+  clock.scale.setScalar(1.3);
+  const lit = new THREE.MeshBasicMaterial({ color: '#fbf3e4', toneMapped: false });
+  const accent = new THREE.MeshBasicMaterial({ color: '#ec7ca5', toneMapped: false });
+  const digits = DIGIT_X.map((cx) => Object.fromEntries(Object.entries(SEGMENT_LAYOUT).map(([name, [sx, sy, direction]]) => {
+    const horizontal = direction === 'h';
+    const segment = new THREE.Mesh(new THREE.BoxGeometry(horizontal ? 0.026 : 0.005, horizontal ? 0.005 : 0.028, 0.002), lit);
+    segment.position.set(-(cx + sx * 0.015), sy * 0.032, -0.004);
+    clock.add(segment);
+    return [name, segment];
+  })));
+  const colon = new THREE.Group();
+  for (const y of [0.014, -0.014]) {
+    const dot = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, 0.002), accent);
+    dot.position.set(0, y, -0.004);
+    colon.add(dot);
+  }
+  clock.add(colon);
+
+  const show = (date) => {
+    const text = `${date.getHours()}`.padStart(2, '0') + `${date.getMinutes()}`.padStart(2, '0');
+    digits.forEach((segments, i) => {
+      for (const [name, segment] of Object.entries(segments)) segment.visible = DIGIT_SEGMENTS[+text[i]].includes(name);
+    });
+    // The colon blinks once a second, like a car clock.
+    colon.visible = date.getSeconds() % 2 === 0;
+  };
+  return { clock, show, digits, colon };
+}
+
 // Dashboard screen for the reverse camera: dark bezel, live feed only while reversing, parking guide lines on top.
-const GUIDE_COLORS = ['#3fbf5f', '#f2c14e', '#e04848'];
 function reverseScreen(reverseCamera) {
   const screen = new THREE.Group();
   screen.position.set(-0.12, 1.44, 0.48);
@@ -205,26 +267,25 @@ function reverseScreen(reverseCamera) {
   screen.add(box(0.36, 0.22, 0.03, DASH, [0, 0, 0.016]));
   screen.add(box(0.05, 0.1, 0.06, DASH, [0, -0.13, 0.03]));
 
-  const feed = mirrorGlass(reverseCamera, 0.32, 0.18, [0, 0, 0]);
-  // Distance bands: a pair of side marks and a cross bar each, closing in toward the bumper at the bottom.
-  GUIDE_COLORS.forEach((color, band) => {
+  const feed = mirrorGlass(reverseCamera, ...SCREEN_SIZE, [0, 0, 0]);
+  const onScreen = groundOnScreen(reverseCamera.camera);
+  const points = [];
+  for (const [color, near, far] of GUIDE_BANDS) {
     const line = new THREE.MeshBasicMaterial({ color, toneMapped: false });
-    const y = 0.035 - band * 0.045;
-    const halfWidth = 0.06 + band * 0.02;
     for (const side of [-1, 1]) {
-      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.04, 0.001), line);
-      mark.position.set(side * (halfWidth + 0.01), y, -0.002);
-      mark.rotation.z = side * 0.35;
-      feed.add(mark);
+      const rail = [onScreen(side * GUIDE_HALF_WIDTH, near), onScreen(side * GUIDE_HALF_WIDTH, far)];
+      const tick = [rail[1], onScreen(side * (GUIDE_HALF_WIDTH - GUIDE_TICK), far)];
+      feed.add(screenLine(...rail, line), screenLine(...tick, line));
+      points.push(...rail, tick[1]);
     }
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(halfWidth * 0.5, 0.005, 0.001), line);
-    bar.position.set(0, y + 0.018, -0.002);
-    feed.add(bar);
-  });
+  }
+  feed.userData.guides = { points, horizonY: onScreen(0, 1e4).y };
   feed.traverse((part) => part.layers.set(MIRROR_GLASS_LAYER));
   feed.visible = false;
   screen.add(feed);
-  return { screen, feed };
+  const clock = dashClock();
+  screen.add(clock.clock);
+  return { screen, feed, clock };
 }
 
 function buildInterior(rearViewMirror, reverseCamera) {
@@ -283,7 +344,7 @@ function buildInterior(rearViewMirror, reverseCamera) {
   interior.add(box(0.02, 0.08, 0.02, DASH, [0, 1.87, 0.22]));
   interior.add(box(0.24, 0.065, 0.03, DASH, [0, 1.81, 0.22]));
   interior.add(mirrorGlass(rearViewMirror, 0.22, 0.055, [0, 1.81, 0.204]));
-  const { screen, feed: reverseFeed } = reverseScreen(reverseCamera);
+  const { screen, feed: reverseFeed, clock } = reverseScreen(reverseCamera);
   interior.add(screen);
 
   // Centre console and gear stick.
@@ -297,8 +358,8 @@ function buildInterior(rearViewMirror, reverseCamera) {
     part.receiveShadow = false;
   });
   interior.visible = false;
-  interior.userData = { wheel, needle, reverseFeed };
-  return { interior, wheel, needle, reverseFeed };
+  interior.userData = { wheel, needle, reverseFeed, clock };
+  return { interior, wheel, needle, reverseFeed, clock };
 }
 
 export function createCarMesh() {
@@ -366,7 +427,7 @@ export function createCarMesh() {
     if (z > 0) frontPivots.push(pivot);
   }
 
-  const { interior, wheel: steeringWheel, needle, reverseFeed } = buildInterior(rearViewMirror, reverseCamera);
+  const { interior, wheel: steeringWheel, needle, reverseFeed, clock } = buildInterior(rearViewMirror, reverseCamera);
   car.add(interior);
   car.userData.interior = interior;
   const mirrors = [rearViewMirror, ...sideMirrors];
@@ -380,7 +441,8 @@ export function createCarMesh() {
     for (const bar of cabinBars) bar.visible = !on;
   };
 
-  car.userData.sync = (state, dt) => {
+  // `now` is only passed by tests; the game shows the real local time.
+  car.userData.sync = (state, dt, now = new Date()) => {
     car.position.set(state.x, 0, state.z);
     car.rotation.y = state.heading;
     for (const wheel of wheels) wheel.rotation.x += (state.speed * dt) / WHEEL_RADIUS;
@@ -390,6 +452,9 @@ export function createCarMesh() {
     tailLamp.emissiveIntensity = THREE.MathUtils.lerp(tailLamp.emissiveIntensity, state.braking ? BRAKE_GLOW : 1, ease);
     if (!interior.visible) return;
     reverseFeed.visible = state.reversing;
+    // The screen shows the clock whenever the reverse camera is off.
+    clock.clock.visible = !state.reversing;
+    if (clock.clock.visible) clock.show(now);
     // Seen from the seat, a positive spin is clockwise: steering right (steer < 0) turns the wheel clockwise.
     steeringWheel.rotation.z = THREE.MathUtils.lerp(steeringWheel.rotation.z, -state.steer * WHEEL_TURN, 1 - Math.exp(-WHEEL_EASE * dt));
     needle.rotation.z = NEEDLE_REST + NEEDLE_SWEEP * Math.min(Math.abs(state.speed) / BOOST_SPEED, 1);
