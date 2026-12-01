@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCarState, createCarMesh, stepCar, MAX_SPEED, BOOST_SPEED } from './car.js';
+import { createCarState, createCarMesh, stepCar, reversePath, MAX_SPEED, BOOST_SPEED } from './car.js';
 
 const idle = { forward: 0, backward: 0, left: 0, right: 0 };
 const run = (state, input, steps) => {
@@ -146,9 +146,20 @@ test('cockpit: hidden until shown, wheel turns with the steering, speedometer fo
     assert.ok(Math.abs(x) <= 0.16 && Math.abs(y) <= 0.09, `guide point (${x.toFixed(3)}, ${y.toFixed(3)}) is on the screen`);
     assert.ok(y < horizonY, `guide point at y=${y.toFixed(3)} sits below the horizon (${horizonY.toFixed(3)}), on the ground`);
   }
-  const [nearLeft, farLeft] = points;
-  const [nearRight, farRight] = points.slice(3);
-  assert.ok(Math.abs(farLeft.x - farRight.x) < Math.abs(nearLeft.x - nearRight.x), 'rails converge into the distance');
+  const railGap = (end) => Math.abs(reverseFeed.userData.guides.rails[1][end].x - reverseFeed.userData.guides.rails[-1][end].x);
+  assert.ok(railGap(1) < railGap(0), 'rails converge into the distance');
+
+  // Turning the wheel bends both rails the same way; the other way bends them back the other side.
+  const farMiddle = () => (reverseFeed.userData.guides.rails[1][1].x + reverseFeed.userData.guides.rails[-1][1].x) / 2;
+  const straight = farMiddle();
+  car.userData.sync({ ...createCarState(), reversing: true, steer: 1 }, 1 / 60);
+  const left = farMiddle();
+  car.userData.sync({ ...createCarState(), reversing: true, steer: -1 }, 1 / 60);
+  const right = farMiddle();
+  assert.ok(Math.sign(left - straight) === -Math.sign(right - straight) && Math.abs(left - straight) > 0.01, 'opposite locks bend opposite ways');
+  for (const { x, y } of reverseFeed.userData.guides.points) {
+    assert.ok(Math.abs(x) <= 0.16 && Math.abs(y) <= 0.09 && y < horizonY, 'still on screen and on the ground at full lock');
+  }
   const { wheel, needle: gaugeNeedle } = interior.userData;
   const idleNeedle = gaugeNeedle.rotation.z;
 
@@ -171,4 +182,21 @@ test('steering winds in over a fifth of a second instead of snapping to full loc
   assert.equal(s.steer, 1, 'full lock after 0.2s');
   run(s, { ...idle, forward: 1 }, 6);
   assert.ok(s.steer > 0.4 && s.steer < 0.7, `lets go gradually too (${s.steer.toFixed(2)})`);
+});
+
+test('the reverse guides predict where the car really goes when reversing on full lock', () => {
+  const s = createCarState();
+  s.steer = 1;
+  let travelled = 0;
+  while (travelled < 3) {
+    const before = { x: s.x, z: s.z };
+    stepCar(s, { ...idle, backward: 1, left: 1 }, 1 / 60, 1000);
+    travelled += Math.hypot(s.x - before.x, s.z - before.z);
+  }
+  // Rear bumper centre in the world now, from the car's pose.
+  const actual = [s.x - 2.21 * Math.sin(s.heading), s.z - 2.21 * Math.cos(s.heading)];
+  const predicted = reversePath(0, travelled, 1);
+  const miss = Math.hypot(actual[0] - predicted[0], actual[1] - predicted[1]);
+  assert.ok(miss < 0.15, `guide prediction misses the real path by ${miss.toFixed(3)} after ${travelled.toFixed(2)} units`);
+  assert.ok(Math.abs(predicted[0]) > 0.3, 'and the path really curves');
 });

@@ -202,22 +202,65 @@ const GUIDE_HALF_WIDTH = 0.95;
 const GUIDE_TICK = 0.25;
 const REAR_BUMPER_Z = -2.21;
 const SCREEN_SIZE = [0.32, 0.18];
+// Each band's rails are drawn in this many pieces, so they can curve with the steering.
+const GUIDE_STEPS = 4;
 
-// Where a ground point (sideways x, distance behind the bumper) lands on the screen, in the screen's own units.
+// Where a point on the rear bumper (sideways x) will be after reversing `distance` with the current steering,
+// in the car's own frame. In this driving model the heading turns by steer * TURN_RATE / MAX_SPEED per unit
+// travelled, whatever the speed, so the path is an exact arc.
+export function reversePath(x, distance, steer) {
+  const curvature = (steer * TURN_RATE) / MAX_SPEED;
+  const heading = -curvature * distance;
+  const [carX, carZ] = Math.abs(curvature) < 1e-6
+    ? [0, -distance]
+    : [(1 - Math.cos(curvature * distance)) / curvature, -Math.sin(curvature * distance) / curvature];
+  return [
+    carX + x * Math.cos(heading) + REAR_BUMPER_Z * Math.sin(heading),
+    carZ - x * Math.sin(heading) + REAR_BUMPER_Z * Math.cos(heading),
+  ];
+}
+
+// Where a ground point in the car's frame lands on the screen, in the screen's own units.
 function groundOnScreen(camera) {
   camera.updateMatrix();
   const toCamera = camera.matrix.clone().invert();
-  return (x, distance) => {
-    const p = new THREE.Vector3(x, 0, REAR_BUMPER_Z - distance).applyMatrix4(toCamera).applyMatrix4(camera.projectionMatrix);
+  return ([x, z]) => {
+    const p = new THREE.Vector3(x, 0, z).applyMatrix4(toCamera).applyMatrix4(camera.projectionMatrix);
     return new THREE.Vector2((p.x * SCREEN_SIZE[0]) / 2, (p.y * SCREEN_SIZE[1]) / 2);
   };
 }
 
-function screenLine(a, b, material) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.004, a.distanceTo(b), 0.001), material);
-  mesh.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, -0.002);
-  mesh.rotation.z = Math.atan2(-(b.x - a.x), b.y - a.y);
-  return mesh;
+// Cuts the segment a→b to the screen rectangle (Liang–Barsky); null when it lies wholly off screen.
+// On full lock the rear corners swing wide, so the nearest rail starts just past the picture's edge.
+function clipToScreen(a, b) {
+  const [halfW, halfH] = [SCREEN_SIZE[0] / 2, SCREEN_SIZE[1] / 2];
+  const d = new THREE.Vector2().subVectors(b, a);
+  let enter = 0;
+  let leave = 1;
+  for (const [p, q] of [[-d.x, a.x + halfW], [d.x, halfW - a.x], [-d.y, a.y + halfH], [d.y, halfH - a.y]]) {
+    if (p === 0) {
+      if (q < 0) return null;
+    } else if (p < 0) {
+      enter = Math.max(enter, q / p);
+    } else {
+      leave = Math.min(leave, q / p);
+    }
+  }
+  if (enter > leave) return null;
+  return [a.clone().addScaledVector(d, enter), a.clone().addScaledVector(d, leave)];
+}
+
+// A unit-length line piece, stretched and turned to run from `a` to `b` on the screen, cut at the screen's edge.
+const UNIT_LINE = new THREE.BoxGeometry(0.004, 1, 0.001);
+function placeLine(mesh, a, b) {
+  const clipped = clipToScreen(a, b);
+  mesh.visible = clipped !== null;
+  if (!clipped) return null;
+  const [from, to] = clipped;
+  mesh.position.set((from.x + to.x) / 2, (from.y + to.y) / 2, -0.002);
+  mesh.rotation.z = Math.atan2(-(to.x - from.x), to.y - from.y);
+  mesh.scale.y = from.distanceTo(to);
+  return clipped;
 }
 
 // Seven-segment clock for the dash screen while the reverse camera is off. Segment spots are [x, y, direction]
@@ -269,23 +312,40 @@ function reverseScreen(reverseCamera) {
 
   const feed = mirrorGlass(reverseCamera, ...SCREEN_SIZE, [0, 0, 0]);
   const onScreen = groundOnScreen(reverseCamera.camera);
-  const points = [];
+  // Each piece runs between two [sideways x, distance behind the bumper] spots on the reverse path.
+  const pieces = [];
   for (const [color, near, far] of GUIDE_BANDS) {
     const line = new THREE.MeshBasicMaterial({ color, toneMapped: false });
     for (const side of [-1, 1]) {
-      const rail = [onScreen(side * GUIDE_HALF_WIDTH, near), onScreen(side * GUIDE_HALF_WIDTH, far)];
-      const tick = [rail[1], onScreen(side * (GUIDE_HALF_WIDTH - GUIDE_TICK), far)];
-      feed.add(screenLine(...rail, line), screenLine(...tick, line));
-      points.push(...rail, tick[1]);
+      const x = side * GUIDE_HALF_WIDTH;
+      for (let step = 0; step < GUIDE_STEPS; step++) {
+        const from = near + ((far - near) * step) / GUIDE_STEPS;
+        const to = near + ((far - near) * (step + 1)) / GUIDE_STEPS;
+        pieces.push({ mesh: new THREE.Mesh(UNIT_LINE, line), a: [x, from], b: [x, to] });
+      }
+      pieces.push({ mesh: new THREE.Mesh(UNIT_LINE, line), a: [x, far], b: [side * (GUIDE_HALF_WIDTH - GUIDE_TICK), far] });
     }
   }
-  feed.userData.guides = { points, horizonY: onScreen(0, 1e4).y };
+  for (const { mesh } of pieces) feed.add(mesh);
+  const nearest = GUIDE_BANDS[0][1];
+  const farthest = GUIDE_BANDS.at(-1)[2];
+  // Bend the guides along the path the rear corners will take with this much steering.
+  const aimGuides = (steer) => {
+    const toScreen = ([x, distance]) => onScreen(reversePath(x, distance, steer));
+    const drawn = pieces.map(({ mesh, a, b }) => placeLine(mesh, toScreen(a), toScreen(b))).filter(Boolean);
+    feed.userData.guides = {
+      points: drawn.flat(),
+      rails: Object.fromEntries([-1, 1].map((side) => [side, [nearest, farthest].map((d) => toScreen([side * GUIDE_HALF_WIDTH, d]))])),
+      horizonY: onScreen([0, -1e4]).y,
+    };
+  };
+  aimGuides(0);
   feed.traverse((part) => part.layers.set(MIRROR_GLASS_LAYER));
   feed.visible = false;
   screen.add(feed);
   const clock = dashClock();
   screen.add(clock.clock);
-  return { screen, feed, clock };
+  return { screen, feed, clock, aimGuides };
 }
 
 function buildInterior(rearViewMirror, reverseCamera) {
@@ -344,7 +404,7 @@ function buildInterior(rearViewMirror, reverseCamera) {
   interior.add(box(0.02, 0.08, 0.02, DASH, [0, 1.87, 0.22]));
   interior.add(box(0.24, 0.065, 0.03, DASH, [0, 1.81, 0.22]));
   interior.add(mirrorGlass(rearViewMirror, 0.22, 0.055, [0, 1.81, 0.204]));
-  const { screen, feed: reverseFeed, clock } = reverseScreen(reverseCamera);
+  const { screen, feed: reverseFeed, clock, aimGuides } = reverseScreen(reverseCamera);
   interior.add(screen);
 
   // Centre console and gear stick.
@@ -359,7 +419,7 @@ function buildInterior(rearViewMirror, reverseCamera) {
   });
   interior.visible = false;
   interior.userData = { wheel, needle, reverseFeed, clock };
-  return { interior, wheel, needle, reverseFeed, clock };
+  return { interior, wheel, needle, reverseFeed, clock, aimGuides };
 }
 
 export function createCarMesh() {
@@ -427,7 +487,8 @@ export function createCarMesh() {
     if (z > 0) frontPivots.push(pivot);
   }
 
-  const { interior, wheel: steeringWheel, needle, reverseFeed, clock } = buildInterior(rearViewMirror, reverseCamera);
+  const { interior, wheel: steeringWheel, needle, reverseFeed, clock, aimGuides } = buildInterior(rearViewMirror, reverseCamera);
+  let aimedSteer = 0;
   car.add(interior);
   car.userData.interior = interior;
   const mirrors = [rearViewMirror, ...sideMirrors];
@@ -452,6 +513,11 @@ export function createCarMesh() {
     tailLamp.emissiveIntensity = THREE.MathUtils.lerp(tailLamp.emissiveIntensity, state.braking ? BRAKE_GLOW : 1, ease);
     if (!interior.visible) return;
     reverseFeed.visible = state.reversing;
+    // Re-aim the parking guides only when the steering has actually moved.
+    if (state.reversing && Math.abs(state.steer - aimedSteer) > 0.005) {
+      aimGuides(state.steer);
+      aimedSteer = state.steer;
+    }
     // The screen shows the clock whenever the reverse camera is off.
     clock.clock.visible = !state.reversing;
     if (clock.clock.visible) clock.show(now);
