@@ -369,7 +369,9 @@ driverCamera.layers.enable(MIRROR_GLASS_LAYER);
 driverCamera.layers.enable(GROUND_DETAIL_LAYER);
 function renderMirrors() {
   renderer.shadowMap.autoUpdate = false;
-  for (const { camera: mirrorCamera, target } of car.userData.mirrors) {
+  // The reverse camera only draws while its screen is showing it.
+  const feeds = carState.reversing ? [...car.userData.mirrors, car.userData.reverseCamera] : car.userData.mirrors;
+  for (const { camera: mirrorCamera, target } of feeds) {
     renderer.setRenderTarget(target);
     renderer.render(scene, mirrorCamera);
   }
@@ -385,6 +387,9 @@ camera.layers.enable(TREE_OVERHEAD_LAYER);
 sun.shadow.camera.layers.enable(TREE_OVERHEAD_LAYER);
 for (const { camera: mirrorCamera } of car.userData.mirrors) mirrorCamera.layers.enable(TREE_OVERHEAD_LAYER);
 driverCamera.layers.enable(TREE_DETAIL_LAYER);
+// Low and close to the ground, the reverse camera gets the detailed grass and trees.
+car.userData.reverseCamera.camera.layers.enable(TREE_DETAIL_LAYER);
+car.userData.reverseCamera.camera.layers.enable(GROUND_DETAIL_LAYER);
 const ISO_DIRECTION = ISO_OFFSET.clone().normalize();
 const overheadSpot = new THREE.Vector3();
 const seatSpot = new THREE.Vector3();

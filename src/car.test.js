@@ -120,6 +120,12 @@ test('cockpit: hidden until shown, wheel turns with the steering, speedometer fo
   car.userData.setCockpit(true);
   assert.equal(interior.visible, true);
   assert.equal(car.userData.mirrors.length, 3, 'rear-view and two side mirrors');
+  const { reverseFeed } = interior.userData;
+  car.userData.sync({ ...createCarState(), reversing: false }, 1 / 60);
+  assert.equal(reverseFeed.visible, false, 'dash screen is dark when not reversing');
+  car.userData.sync({ ...createCarState(), reversing: true }, 1 / 60);
+  assert.equal(reverseFeed.visible, true, 'reverse camera shows while reversing');
+  assert.ok(car.userData.reverseCamera.camera.parent === car, 'reverse camera rides on the car');
   const { wheel, needle: gaugeNeedle } = interior.userData;
   const idleNeedle = gaugeNeedle.rotation.z;
 

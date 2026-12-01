@@ -195,7 +195,39 @@ function beam(from, to, thickness, mat) {
   return m;
 }
 
-function buildInterior(rearViewMirror) {
+// Dashboard screen for the reverse camera: dark bezel, live feed only while reversing, parking guide lines on top.
+const GUIDE_COLORS = ['#3fbf5f', '#f2c14e', '#e04848'];
+function reverseScreen(reverseCamera) {
+  const screen = new THREE.Group();
+  screen.position.set(-0.12, 1.44, 0.48);
+  // Tilted up toward the driver's eyes.
+  screen.rotation.x = 0.25;
+  screen.add(box(0.36, 0.22, 0.03, DASH, [0, 0, 0.016]));
+  screen.add(box(0.05, 0.1, 0.06, DASH, [0, -0.13, 0.03]));
+
+  const feed = mirrorGlass(reverseCamera, 0.32, 0.18, [0, 0, 0]);
+  // Distance bands: a pair of side marks and a cross bar each, closing in toward the bumper at the bottom.
+  GUIDE_COLORS.forEach((color, band) => {
+    const line = new THREE.MeshBasicMaterial({ color, toneMapped: false });
+    const y = 0.035 - band * 0.045;
+    const halfWidth = 0.06 + band * 0.02;
+    for (const side of [-1, 1]) {
+      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.04, 0.001), line);
+      mark.position.set(side * (halfWidth + 0.01), y, -0.002);
+      mark.rotation.z = side * 0.35;
+      feed.add(mark);
+    }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(halfWidth * 0.5, 0.005, 0.001), line);
+    bar.position.set(0, y + 0.018, -0.002);
+    feed.add(bar);
+  });
+  feed.traverse((part) => part.layers.set(MIRROR_GLASS_LAYER));
+  feed.visible = false;
+  screen.add(feed);
+  return { screen, feed };
+}
+
+function buildInterior(rearViewMirror, reverseCamera) {
   const interior = new THREE.Group();
   interior.name = 'interior';
 
@@ -251,6 +283,8 @@ function buildInterior(rearViewMirror) {
   interior.add(box(0.02, 0.08, 0.02, DASH, [0, 1.87, 0.22]));
   interior.add(box(0.24, 0.065, 0.03, DASH, [0, 1.81, 0.22]));
   interior.add(mirrorGlass(rearViewMirror, 0.22, 0.055, [0, 1.81, 0.204]));
+  const { screen, feed: reverseFeed } = reverseScreen(reverseCamera);
+  interior.add(screen);
 
   // Centre console and gear stick.
   interior.add(box(0.28, 0.2, 0.8, DASH_FACE, [0, 1.0, 0.0]));
@@ -263,13 +297,16 @@ function buildInterior(rearViewMirror) {
     part.receiveShadow = false;
   });
   interior.visible = false;
-  interior.userData = { wheel, needle };
-  return { interior, wheel, needle };
+  interior.userData = { wheel, needle, reverseFeed };
+  return { interior, wheel, needle, reverseFeed };
 }
 
 export function createCarMesh() {
   const car = new THREE.Group();
   const rearViewMirror = createMirror(256, 64, [0, 1.81, 0.2], 0, 14);
+  // Wide-angle reverse camera above the number plate, tilted down at the ground behind.
+  const reverseCamera = createMirror(256, 144, [0, 1.0, -2.28], 0, 75);
+  reverseCamera.camera.rotation.x = -0.35;
   const sideMirrors = [1, -1].map((side) => ({ side, ...createMirror(128, 96, [side * 1.02, 1.32, 0.6], -0.25 * side, 30) }));
   const reverseLamp = material('#c9ccd8', { emissive: '#ffffff', emissiveIntensity: 0 });
   const tailLamp = material('#d62828', { emissive: '#7a0000' });
@@ -329,10 +366,12 @@ export function createCarMesh() {
     if (z > 0) frontPivots.push(pivot);
   }
 
-  const { interior, wheel: steeringWheel, needle } = buildInterior(rearViewMirror);
+  const { interior, wheel: steeringWheel, needle, reverseFeed } = buildInterior(rearViewMirror, reverseCamera);
   car.add(interior);
   car.userData.interior = interior;
   const mirrors = [rearViewMirror, ...sideMirrors];
+  car.add(reverseCamera.camera);
+  car.userData.reverseCamera = reverseCamera;
   for (const { camera } of mirrors) car.add(camera);
   car.userData.mirrors = mirrors;
   // Driver's seat on/off: shows the cockpit and clears the cabin bars out of the rear-view mirror.
@@ -350,6 +389,7 @@ export function createCarMesh() {
     reverseLamp.emissiveIntensity = THREE.MathUtils.lerp(reverseLamp.emissiveIntensity, state.reversing ? 1 : 0, ease);
     tailLamp.emissiveIntensity = THREE.MathUtils.lerp(tailLamp.emissiveIntensity, state.braking ? BRAKE_GLOW : 1, ease);
     if (!interior.visible) return;
+    reverseFeed.visible = state.reversing;
     // Seen from the seat, a positive spin is clockwise: steering right (steer < 0) turns the wheel clockwise.
     steeringWheel.rotation.z = THREE.MathUtils.lerp(steeringWheel.rotation.z, -state.steer * WHEEL_TURN, 1 - Math.exp(-WHEEL_EASE * dt));
     needle.rotation.z = NEEDLE_REST + NEEDLE_SWEEP * Math.min(Math.abs(state.speed) / BOOST_SPEED, 1);
