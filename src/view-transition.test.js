@@ -1,17 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { easeInOut, startTransition, advanceTransition, curvePoint } from './view-transition.js';
+import { startTransition, advanceTransition, curvePoint } from './view-transition.js';
 
 const point = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); return this; } });
 
-test('flying into the seat goes from overhead to driver, eased at both ends', () => {
-  const flight = startTransition(null, true);
-  const first = advanceTransition(flight, 0.05, 1.2);
-  assert.ok(first.driverness > 0 && first.driverness < 0.01, 'starts gently');
-  let state = first;
-  while (!state.done) state = advanceTransition(flight, 0.05, 1.2);
-  assert.equal(state.driverness, 1);
-  assert.equal(easeInOut(0.5), 0.5);
+test('both flights get moving on the very first frame and settle gently at the end', () => {
+  for (const toDriver of [true, false]) {
+    const flight = startTransition(null, toDriver);
+    const first = advanceTransition(flight, 1 / 60, 1.2);
+    const moved = toDriver ? first.driverness : 1 - first.driverness;
+    assert.ok(moved > 0.03, `${toDriver ? 'in' : 'out'}: moves ${moved.toFixed(3)} on frame one, no pause`);
+    let previous = first;
+    let state = first;
+    while (!state.done) {
+      previous = state;
+      state = advanceTransition(flight, 1 / 60, 1.2);
+    }
+    assert.equal(state.driverness, toDriver ? 1 : 0);
+    assert.ok(Math.abs(state.driverness - previous.driverness) < 0.001, 'last step is tiny: a soft landing');
+  }
 });
 
 test('turning around mid-flight continues from the same spot', () => {

@@ -1,17 +1,22 @@
 // Camera flight between the overhead view and the driver's seat.
 // `progress` runs 0 → 1 over the flight; `driverness` is how far the camera is toward the seat (0 overhead, 1 seat).
 
-export const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+// Ease-out: the camera leaves at once (no pause after the key press) and settles gently on arrival.
+export const easeOut = (t) => 1 - (1 - t) ** 3;
+const easeOutInverse = (eased) => 1 - Math.cbrt(1 - eased);
+
+const driverness = ({ toDriver, progress }) => (toDriver ? easeOut(progress) : 1 - easeOut(progress));
 
 export function startTransition(current, toDriver) {
-  // Turning around mid-flight: mirror the progress so the camera continues from where it is.
-  return { toDriver, progress: current ? 1 - current.progress : 0 };
+  if (!current) return { toDriver, progress: 0 };
+  // Turning around mid-flight: start the new flight at the point on its curve where the camera already is.
+  const from = driverness(current);
+  return { toDriver, progress: easeOutInverse(toDriver ? from : 1 - from) };
 }
 
 export function advanceTransition(transition, dt, seconds) {
   transition.progress = Math.min(transition.progress + dt / seconds, 1);
-  const eased = easeInOut(transition.progress);
-  return { driverness: transition.toDriver ? eased : 1 - eased, done: transition.progress === 1 };
+  return { driverness: driverness(transition), done: transition.progress === 1 };
 }
 
 // Quadratic Bézier: from `a` to `b`, pulled toward `control` on the way.
