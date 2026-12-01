@@ -24,3 +24,16 @@ export function driveToward(state, targetHeading, push) {
     boost: !reverse && push >= BOOST_PUSH ? 1 : 0,
   };
 }
+
+// From the driver's seat the stick is a plain gamepad stick: up/down is throttle/reverse, sideways steers.
+// x, y are the stick's offset from centre in -1..1, screen axes (y grows downward).
+export function stickAsGamepad(x, y) {
+  const forward = Math.max(-y, 0);
+  return {
+    forward,
+    backward: Math.max(y, 0),
+    left: Math.max(-x, 0),
+    right: Math.max(x, 0),
+    boost: forward >= BOOST_PUSH ? 1 : 0,
+  };
+}

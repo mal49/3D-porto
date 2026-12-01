@@ -13,6 +13,7 @@ A drivable isometric world built with [three.js](https://threejs.org). Drive a l
 - **A grass and dirt plain** with grass tufts and pebbles, in a faceted low-poly style.
 - **A billboard** at the edge of the world that you can drive under.
 - **Zoom** with the mouse wheel, `+`/`-` keys or a pinch, with shadows that cover the whole view.
+- **First-person driver's seat view**, switchable at any time, with distance fog to the horizon.
 - **Touch controls** on phones and tablets: a drag joystick that steers the way your thumb points on screen, plus a DRIFT button.
 
 | Drifting | The billboard |
@@ -29,6 +30,7 @@ A drivable isometric world built with [three.js](https://threejs.org). Drive a l
 | Boost | `Shift` | Push the joystick to its edge |
 | Handbrake / drift | `Space` | Hold DRIFT |
 | Zoom | Mouse wheel or `+` `-` | Pinch with two fingers |
+| Switch view (overhead / driver's seat) | `C` | Tap VIEW; in the driver's seat, drag up to drive and sideways to steer |
 
 ## Running locally
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCarState, stepCar, MAX_SPEED, BOOST_SPEED } from './car.js';
+import { createCarState, createCarMesh, stepCar, MAX_SPEED, BOOST_SPEED } from './car.js';
 
 const idle = { forward: 0, backward: 0, left: 0, right: 0 };
 const run = (state, input, steps) => {
@@ -112,3 +112,24 @@ test('handbrake while steering drifts, then grip returns after release', () => {
   assert.ok(Math.abs(drifting.slip) < 0.1, `slide straightens out after release (slip ${drifting.slip})`);
 });
 
+
+test('cockpit: hidden until shown, wheel turns with the steering, speedometer follows speed', () => {
+  const car = createCarMesh();
+  const interior = car.userData.interior;
+  assert.equal(interior.visible, false, 'hidden in the overhead view');
+  car.userData.setCockpit(true);
+  assert.equal(interior.visible, true);
+  assert.equal(car.userData.mirrors.length, 3, 'rear-view and two side mirrors');
+  const { wheel, needle: gaugeNeedle } = interior.userData;
+  const idleNeedle = gaugeNeedle.rotation.z;
+
+  const s = createCarState();
+  s.steer = -1;
+  s.speed = 10;
+  for (let i = 0; i < 60; i++) car.userData.sync(s, 1 / 60);
+  assert.ok(wheel.rotation.z > 1, `steering right spins the wheel clockwise (${wheel.rotation.z.toFixed(2)})`);
+  assert.ok(gaugeNeedle.rotation.z > idleNeedle + 1, 'needle climbs with speed');
+  s.steer = 1;
+  for (let i = 0; i < 60; i++) car.userData.sync(s, 1 / 60);
+  assert.ok(wheel.rotation.z < -1, 'steering left spins it back the other way');
+});

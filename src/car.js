@@ -139,8 +139,135 @@ function profile(points, width, mat) {
   return mesh(geometry, mat);
 }
 
+// Cockpit, seen only from the driver's seat. Driver sits on the +X side (left, looking down +Z).
+// Mostly self-lit: the scene's green ground bounce would otherwise tint every downward face (roof lining, pillars) olive.
+const cabinMaterial = (color) => material(new THREE.Color(color).multiplyScalar(0.35), { emissive: color, emissiveIntensity: 0.7 });
+const DASH = cabinMaterial('#2a2c38');
+const DASH_FACE = cabinMaterial('#3a3d4c');
+const CABIN_TRIM = cabinMaterial('#e4ddd0');
+const HEADLINER = cabinMaterial('#d8d2c4');
+const ACCENT = cabinMaterial('#ec7ca5');
+const GAUGE_FACE = cabinMaterial('#fbf3e4');
+const NEEDLE = cabinMaterial('#d62828');
+const DRIVER_X = 0.4;
+const WHEEL_CENTER = [DRIVER_X, 1.27, 0.12];
+// Steering wheel turns this far (radians) at full lock, and eases there instead of snapping.
+const WHEEL_TURN = 1.4;
+const WHEEL_EASE = 12;
+// Speedometer needle: resting at the lower left, sweeping clockwise to the lower right at boost speed.
+const NEEDLE_REST = -2.3;
+const NEEDLE_SWEEP = 4.6;
+
+// Mirrors: each renders the scene from a camera looking backward into a small texture shown on its glass.
+// The glass lives on its own layer, which mirror cameras never render, so a mirror can never see itself.
+export const MIRROR_GLASS_LAYER = 2;
+function createMirror(width, height, [x, y, z], yaw, fov) {
+  const target = new THREE.WebGLRenderTarget(width, height);
+  // Mirrored left to right, like real glass.
+  target.texture.repeat.x = -1;
+  target.texture.offset.x = 1;
+  const camera = new THREE.PerspectiveCamera(fov, width / height, 0.05, 120);
+  camera.position.set(x, y, z);
+  camera.rotation.set(-0.04, yaw, 0, 'YXZ');
+  return { camera, target };
+}
+
+function mirrorGlass({ target }, width, height, [x, y, z]) {
+  const glass = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height).rotateY(Math.PI),
+    new THREE.MeshBasicMaterial({ map: target.texture, toneMapped: false }),
+  );
+  glass.position.set(x, y, z);
+  glass.layers.set(MIRROR_GLASS_LAYER);
+  return glass;
+}
+
+// A box stretched between two points, for pillars and struts.
+function beam(from, to, thickness, mat) {
+  const a = new THREE.Vector3(...from);
+  const b = new THREE.Vector3(...to);
+  const m = mesh(new THREE.BoxGeometry(thickness, a.distanceTo(b), thickness), mat);
+  m.position.copy(a).add(b).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
+  return m;
+}
+
+function buildInterior(rearViewMirror) {
+  const interior = new THREE.Group();
+  interior.name = 'interior';
+
+  // Dashboard stays just under the windscreen line, with a gauge binnacle in front of the driver.
+  interior.add(box(1.66, 0.2, 0.38, DASH, [0, 1.23, 0.59]));
+  interior.add(box(1.66, 0.3, 0.1, DASH_FACE, [0, 1.0, 0.45]));
+  interior.add(box(0.5, 0.16, 0.18, DASH, [DRIVER_X, 1.4, 0.5]));
+
+  const gauge = new THREE.Group();
+  gauge.position.set(DRIVER_X, 1.4, 0.4);
+  gauge.add(mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.012, 16).rotateX(Math.PI / 2), GAUGE_FACE));
+  const TICKS = 8;
+  for (let i = 0; i <= TICKS; i++) {
+    const angle = NEEDLE_REST + (NEEDLE_SWEEP * i) / TICKS;
+    const tick = box(0.006, 0.02, 0.004, i === TICKS ? ACCENT : DASH, [-Math.sin(angle) * 0.07, Math.cos(angle) * 0.07, -0.008]);
+    tick.rotation.z = angle;
+    gauge.add(tick);
+  }
+  const needle = new THREE.Group();
+  needle.position.z = -0.01;
+  needle.rotation.z = NEEDLE_REST;
+  needle.add(box(0.01, 0.075, 0.005, NEEDLE, [0, 0.03, 0]));
+  gauge.add(needle);
+  interior.add(gauge);
+
+  // Steering wheel on a tilted column; the inner group spins with the steering.
+  interior.add(beam([DRIVER_X, 1.12, 0.45], WHEEL_CENTER, 0.05, DASH));
+  const column = new THREE.Group();
+  column.position.set(...WHEEL_CENTER);
+  // Face the driver's chest: the top of the rim leans toward the windscreen, as on a real column.
+  column.rotation.x = 0.58;
+  const wheel = new THREE.Group();
+  wheel.add(mesh(new THREE.TorusGeometry(0.18, 0.022, 8, 28), DASH));
+  for (const angle of [Math.PI / 2, Math.PI + 0.35, -0.35]) {
+    wheel.add(beam([0, 0, 0], [Math.cos(angle) * 0.17, -Math.sin(angle) * 0.17, 0], 0.03, DASH));
+  }
+  wheel.add(mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 12).rotateX(Math.PI / 2), DASH_FACE));
+  wheel.add(mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.01, 12).rotateX(Math.PI / 2).translate(0, 0, -0.022), ACCENT));
+  column.add(wheel);
+  interior.add(column);
+
+  // Cabin frame from the inside: A-pillars, windscreen header, roof lining, door panels and sills, floor.
+  for (const side of [-1, 1]) {
+    interior.add(beam([side * 0.8, 1.22, 0.9], [side * 0.78, 1.95, 0.15], 0.09, CABIN_TRIM));
+    interior.add(box(0.04, 0.32, 2.6, CABIN_TRIM, [side * 0.84, 1.08, -0.4]));
+    interior.add(box(0.1, 0.04, 2.6, DASH, [side * 0.82, 1.24, -0.4]));
+  }
+  interior.add(box(1.6, 0.06, 0.08, CABIN_TRIM, [0, 1.92, 0.18]));
+  interior.add(box(1.7, 0.03, 1.95, HEADLINER, [0, 1.93, -0.8]));
+  interior.add(box(1.7, 0.04, 2.8, DASH, [0, 0.82, -0.4]));
+
+  // Rear-view mirror hanging from the header.
+  interior.add(box(0.02, 0.08, 0.02, DASH, [0, 1.87, 0.22]));
+  interior.add(box(0.24, 0.065, 0.03, DASH, [0, 1.81, 0.22]));
+  interior.add(mirrorGlass(rearViewMirror, 0.22, 0.055, [0, 1.81, 0.204]));
+
+  // Centre console and gear stick.
+  interior.add(box(0.28, 0.2, 0.8, DASH_FACE, [0, 1.0, 0.0]));
+  interior.add(beam([0, 1.1, 0.1], [0, 1.24, 0.06], 0.025, DASH));
+  interior.add(mesh(new THREE.IcosahedronGeometry(0.04, 0), ACCENT).translateY(1.26).translateZ(0.06));
+
+  // Glass casts sun shadows, so a shadowed cabin would be pitch dark; light it evenly instead.
+  interior.traverse((part) => {
+    part.castShadow = false;
+    part.receiveShadow = false;
+  });
+  interior.visible = false;
+  interior.userData = { wheel, needle };
+  return { interior, wheel, needle };
+}
+
 export function createCarMesh() {
   const car = new THREE.Group();
+  const rearViewMirror = createMirror(256, 64, [0, 1.81, 0.2], 0, 14);
+  const sideMirrors = [1, -1].map((side) => ({ side, ...createMirror(128, 96, [side * 1.02, 1.32, 0.6], -0.25 * side, 30) }));
   const reverseLamp = material('#c9ccd8', { emissive: '#ffffff', emissiveIntensity: 0 });
   const tailLamp = material('#d62828', { emissive: '#7a0000' });
 
@@ -153,7 +280,9 @@ export function createCarMesh() {
   car.add(profile([[0.91, 1.22], [0.25, 1.88], [-1.8, 1.88], [-2.06, 1.25]], 1.56, GLASS));
   // Side glass: inset from the slopes, slightly wider than the cabin.
   car.add(profile([[0.68, 1.3], [0.17, 1.82], [-1.68, 1.82], [-1.88, 1.3]], 1.72, GLASS));
-  for (const z of [-0.5, -1.45]) car.add(box(1.74, 0.55, 0.1, PAINT, [0, 1.56, z]));
+  // Window pillars, modelled as bars across the cabin: fine from outside, but from the seat they wall off the rear view.
+  const cabinBars = [-0.5, -1.45].map((z) => box(1.74, 0.55, 0.1, PAINT, [0, 1.56, z]));
+  car.add(...cabinBars);
 
   car.add(box(2.02, 0.3, 4.42, TRIM, [0, 0.5, 0]));
   for (const z of [1.35, -1.35]) car.add(box(2.03, 0.45, 1.15, TRIM, [0, 0.75, z]));
@@ -167,6 +296,7 @@ export function createCarMesh() {
     car.add(box(0.14, 0.14, 0.04, reverseLamp, [side * 0.51, 1.0, -2.21]));
     car.add(box(0.04, 0.14, 0.25, tailLamp, [side * 1.005, 1.0, -2.05]));
     car.add(box(0.22, 0.14, 0.18, TRIM, [side * 1.0, 1.32, 0.7]));
+    car.add(mirrorGlass(sideMirrors.find((m) => m.side === side), 0.18, 0.11, [side * 1.0, 1.32, 0.605]));
     for (const z of [0, -1.0]) car.add(box(0.02, 0.05, 0.2, TRIM, [side * 1.005, 1.05, z]));
   }
 
@@ -196,6 +326,18 @@ export function createCarMesh() {
     if (z > 0) frontPivots.push(pivot);
   }
 
+  const { interior, wheel: steeringWheel, needle } = buildInterior(rearViewMirror);
+  car.add(interior);
+  car.userData.interior = interior;
+  const mirrors = [rearViewMirror, ...sideMirrors];
+  for (const { camera } of mirrors) car.add(camera);
+  car.userData.mirrors = mirrors;
+  // Driver's seat on/off: shows the cockpit and clears the cabin bars out of the rear-view mirror.
+  car.userData.setCockpit = (on) => {
+    interior.visible = on;
+    for (const bar of cabinBars) bar.visible = !on;
+  };
+
   car.userData.sync = (state, dt) => {
     car.position.set(state.x, 0, state.z);
     car.rotation.y = state.heading;
@@ -204,6 +346,10 @@ export function createCarMesh() {
     const ease = 1 - Math.exp(-LAMP_EASE * dt);
     reverseLamp.emissiveIntensity = THREE.MathUtils.lerp(reverseLamp.emissiveIntensity, state.reversing ? 1 : 0, ease);
     tailLamp.emissiveIntensity = THREE.MathUtils.lerp(tailLamp.emissiveIntensity, state.braking ? BRAKE_GLOW : 1, ease);
+    if (!interior.visible) return;
+    // Seen from the seat, a positive spin is clockwise: steering right (steer < 0) turns the wheel clockwise.
+    steeringWheel.rotation.z = THREE.MathUtils.lerp(steeringWheel.rotation.z, -state.steer * WHEEL_TURN, 1 - Math.exp(-WHEEL_EASE * dt));
+    needle.rotation.z = NEEDLE_REST + NEEDLE_SWEEP * Math.min(Math.abs(state.speed) / BOOST_SPEED, 1);
   };
 
   return car;

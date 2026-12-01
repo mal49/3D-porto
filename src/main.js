@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { createCarMesh, createCarState, stepCar } from './car.js';
+import { createCarMesh, createCarState, stepCar, MIRROR_GLASS_LAYER } from './car.js';
 import { createTrees } from './trees.js';
 import { createLeaves } from './leaves.js';
 import { createBillboard } from './billboard.js';
 import { createGround } from './ground.js';
 import { createSkidMarks, createTyreSmoke } from './tyre-effects.js';
 import { createResolutionGovernor } from './resolution.js';
-import { driveToward } from './touch-drive.js';
+import { driveToward, stickAsGamepad } from './touch-drive.js';
 
 const WORLD_SIZE = 100;
 const VIEW_SIZE = 30;
@@ -24,6 +24,9 @@ const WHEEL_ZOOM_RATE = 0.0015;
 const SUN_OFFSET = new THREE.Vector3(30, 60, 20);
 // Trees and the billboard just outside the view still cast shadows into it.
 const SHADOW_MARGIN = 8;
+// Driver view: shadows cover this patch of ground around the car, as [sideways, ahead] corners; fog hides beyond it.
+const DRIVER_SHADOW_AREA = [[-8, -6], [8, -6], [35, 50], [-35, 50]];
+const DRIVER_FOG = new THREE.Fog('#f2e8cf', 30, 80);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // Above 1.5 the extra pixels cost far more GPU time than they add sharpness to flat-shaded shapes.
@@ -39,6 +42,12 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#f2e8cf');
 
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
+// Driver's seat: left side of the cabin at seated head height, looking down the bonnet (+Z) with a slight downward tilt.
+// The body shell's faces point outward, so from inside they are culled and the cockpit model shows instead.
+const driverCamera = new THREE.PerspectiveCamera(72, 1, 0.05, 200);
+driverCamera.position.set(0.4, 1.62, -0.35);
+driverCamera.rotation.set(-0.08, Math.PI, 0, 'YXZ');
+let view = 'overhead';
 function resize() {
   const aspect = window.innerWidth / window.innerHeight;
   // Portrait phones: grow the view vertically so at least MIN_VIEW_WIDTH stays visible sideways.
@@ -48,6 +57,8 @@ function resize() {
   camera.top = height / 2;
   camera.bottom = -height / 2;
   camera.updateProjectionMatrix();
+  driverCamera.aspect = aspect;
+  driverCamera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 resize();
@@ -57,6 +68,8 @@ scene.add(new THREE.HemisphereLight('#ffffff', '#6a994e', 1.2));
 const sun = new THREE.DirectionalLight('#ffffff', 2);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
+// Without it the car's flat bonnet shades itself in moiré stripes, most visible from the driver's seat.
+sun.shadow.normalBias = 0.04;
 Object.assign(sun.shadow.camera, { near: 1, far: 200 });
 scene.add(sun, sun.target);
 
@@ -83,7 +96,21 @@ scene.add(skidMarks, tyreSmoke);
 
 const carState = createCarState();
 const car = createCarMesh();
+car.add(driverCamera);
 scene.add(car);
+
+const viewButton = document.getElementById('view-toggle');
+function setView(next) {
+  view = next;
+  scene.fog = view === 'driver' ? DRIVER_FOG : null;
+  car.userData.setCockpit(view === 'driver');
+  viewButton.setAttribute('aria-pressed', String(view === 'driver'));
+}
+const toggleView = () => setView(view === 'driver' ? 'overhead' : 'driver');
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'KeyC' && !event.repeat) toggleView();
+});
+viewButton.addEventListener('click', toggleView);
 
 const KEY_TO_INPUT = {
   KeyW: 'forward', ArrowUp: 'forward',
@@ -242,8 +269,17 @@ function fitShadowToView() {
   sun.target.updateMatrixWorld();
   sun.shadow.updateMatrices(sun);
   shadowBounds.makeEmpty();
-  for (const [x, y] of VIEW_CORNERS) {
-    shadowBounds.expandByPoint(groundPointAt(x, y, groundCorner).applyMatrix4(sun.shadow.camera.matrixWorldInverse));
+  if (view === 'driver') {
+    const sin = Math.sin(carState.heading);
+    const cos = Math.cos(carState.heading);
+    for (const [side, ahead] of DRIVER_SHADOW_AREA) {
+      groundCorner.set(car.position.x + sin * ahead + cos * side, 0, car.position.z + cos * ahead - sin * side);
+      shadowBounds.expandByPoint(groundCorner.applyMatrix4(sun.shadow.camera.matrixWorldInverse));
+    }
+  } else {
+    for (const [x, y] of VIEW_CORNERS) {
+      shadowBounds.expandByPoint(groundPointAt(x, y, groundCorner).applyMatrix4(sun.shadow.camera.matrixWorldInverse));
+    }
   }
   Object.assign(sun.shadow.camera, {
     left: shadowBounds.min.x - SHADOW_MARGIN,
@@ -259,6 +295,11 @@ function applyStick() {
   const push = Math.min(Math.hypot(stick.dx, stick.dy) / STICK_RADIUS, 1);
   if (push < STICK_DEAD_ZONE) {
     for (const key of STICK_KEYS) input[key] = 0;
+    return;
+  }
+  if (view === 'driver') {
+    Object.assign(input, stickAsGamepad(stick.dx / STICK_RADIUS, stick.dy / STICK_RADIUS));
+    stickElement.classList.toggle('boost', input.boost === 1);
     return;
   }
   // Step from the car's spot on screen in the thumb's direction, and see where that lands on the ground.
@@ -281,6 +322,19 @@ renderer
     loader.classList.add('done');
     loader.addEventListener('transitionend', () => loader.remove(), { once: true });
   }));
+
+// Mirrors render after the main view (a frame behind, which is invisible) and reuse its shadow map.
+// Only the driver sees mirror glass; from overhead the mirrors keep their plain dark backs.
+driverCamera.layers.enable(MIRROR_GLASS_LAYER);
+function renderMirrors() {
+  renderer.shadowMap.autoUpdate = false;
+  for (const { camera: mirrorCamera, target } of car.userData.mirrors) {
+    renderer.setRenderTarget(target);
+    renderer.render(scene, mirrorCamera);
+  }
+  renderer.setRenderTarget(null);
+  renderer.shadowMap.autoUpdate = true;
+}
 
 const timer = new THREE.Timer();
 
@@ -313,5 +367,6 @@ renderer.setAnimationLoop((time) => {
   sun.target.position.copy(cameraTarget);
   fitShadowToView();
 
-  renderer.render(scene, camera);
+  renderer.render(scene, view === 'driver' ? driverCamera : camera);
+  if (view === 'driver') renderMirrors();
 });

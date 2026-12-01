@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCarState, stepCar, MAX_SPEED } from './car.js';
-import { driveToward } from './touch-drive.js';
+import { driveToward, stickAsGamepad } from './touch-drive.js';
 
 const dt = 1 / 60;
 const angleBetween = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
@@ -44,4 +44,13 @@ test('a light push drives slower than a full one, and a full push boosts', () =>
   const full = hold(createCarState(), 0, 1, 4);
   assert.ok(light.speed < MAX_SPEED * 0.5, `light push speed ${light.speed}`);
   assert.ok(full.speed > MAX_SPEED, `full push boosts past ${MAX_SPEED}: ${full.speed}`);
+});
+
+test('driver-view stick: up drives, down reverses straight, sideways steers', () => {
+  assert.deepEqual(stickAsGamepad(0, -0.5), { forward: 0.5, backward: 0, left: 0, right: 0, boost: 0 });
+  assert.deepEqual(stickAsGamepad(0, 1), { forward: 0, backward: 1, left: 0, right: 0, boost: 0 });
+  assert.equal(stickAsGamepad(0, -1).boost, 1);
+  const s = createCarState();
+  for (let t = 0; t < 2; t += dt) stepCar(s, stickAsGamepad(0.6, -0.8), dt, 1000);
+  assert.ok(s.speed > 5 && s.heading < -0.5, `drives forward and turns right (heading ${s.heading.toFixed(2)})`);
 });

@@ -41,6 +41,10 @@
       .wasd kbd:first-child { grid-column: 2; }
       .wasd kbd:nth-child(2) { grid-column: 1; }
       .gesture { width: 34px; height: 34px; }
+      .view-chip {
+        padding: 5px 9px; border-radius: 12px; background: #fbf3e4; color: #5a3e1b; font: 800 11px/1 system-ui, sans-serif;
+        border: 1.5px solid #5a3e1b;
+      }
       .drift-chip {
         padding: 5px 9px; border-radius: 12px; background: #ec7ca5; color: #fff; font: 800 11px/1 system-ui, sans-serif;
         border: 2px solid #fff; box-shadow: 0 0 0 1.5px #5a3e1b;
@@ -50,13 +54,17 @@
         position: fixed; bottom: calc(20px + env(safe-area-inset-bottom));
         display: none; gap: 14px; align-items: flex-end;
       }
-      .pad.right { right: calc(20px + env(safe-area-inset-right)); }
+      .pad.right { right: calc(20px + env(safe-area-inset-right)); flex-direction: column; align-items: center; gap: 12px; }
       .pad button {
         width: 84px; height: 84px; border-radius: 50%; border: 3px solid #fff;
         background: rgba(236, 124, 165, 0.88); color: #fff; font: 800 16px/1 system-ui, sans-serif;
         touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
       }
       .pad button.active { background: #ec7ca5; transform: scale(0.94); }
+      .pad button.view {
+        width: 56px; height: 56px; font-size: 11px; color: #5a3e1b; border-color: #5a3e1b; background: rgba(251, 243, 228, 0.92);
+      }
+      .pad button.view[aria-pressed="true"] { background: #5a3e1b; color: #fff; border-color: #fff; }
       #stick {
         position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
         background: rgba(255, 255, 255, 0.22); border: 3px solid rgba(255, 255, 255, 0.85);
@@ -130,6 +138,7 @@
         <div class="row keyboard-only"><dt><kbd class="wide">Shift</kbd></dt><dd>Boost</dd></div>
         <div class="row keyboard-only"><dt><kbd class="space">Space</kbd></dt><dd>Brake or drift<span class="sub">steer while holding to slide</span></dd></div>
         <div class="row keyboard-only"><dt><kbd>+</kbd><kbd>−</kbd></dt><dd>Zoom<span class="sub">or scroll</span></dd></div>
+        <div class="row keyboard-only"><dt><kbd>C</kbd></dt><dd>Switch view<span class="sub">overhead or driver's seat</span></dd></div>
 
         <div class="row touch-only">
           <dt><svg class="gesture" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="#fff" stroke="#5a3e1b" stroke-width="2"/><circle cx="12" cy="12" r="6" fill="#5a3e1b"/><path d="M17 17 L26 8" stroke="#ec7ca5" stroke-width="2.5" stroke-linecap="round"/></svg></dt>
@@ -140,6 +149,7 @@
           <dd>Push to the edge to boost</dd>
         </div>
         <div class="row touch-only"><dt><span class="drift-chip">DRIFT</span></dt><dd>Hold to drift</dd></div>
+        <div class="row touch-only"><dt><span class="view-chip">VIEW</span></dt><dd>Switch view<span class="sub">in the driver's seat, drag up to drive and sideways to steer</span></dd></div>
         <div class="row touch-only">
           <dt><svg class="gesture" viewBox="0 0 34 34" aria-hidden="true"><circle cx="11" cy="23" r="5" fill="#5a3e1b"/><circle cx="23" cy="11" r="5" fill="#5a3e1b"/><path d="M5 29 L1.5 32.5 M29 5 L32.5 1.5" stroke="#ec7ca5" stroke-width="2.5" stroke-linecap="round"/></svg></dt>
           <dd>Pinch to zoom</dd>
@@ -148,6 +158,7 @@
     </aside>
     <div id="stick" aria-hidden="true"><div class="knob"></div></div>
     <div class="pad right">
+      <button id="view-toggle" class="view" aria-pressed="false" aria-label="Driver's seat view">VIEW</button>
       <button data-input="handbrake" aria-label="Handbrake and drift">DRIFT</button>
     </div>
     <script type="module" src="/src/main.js"></script>
