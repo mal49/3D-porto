@@ -155,13 +155,36 @@ for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
   });
 }
 
+// Controls card: collapsible, and the choice is remembered in this browser only.
+const CONTROLS_COLLAPSED_KEY = 'controls-collapsed';
+const controlsCard = document.getElementById('controls');
+const controlsToggle = document.getElementById('controls-toggle');
+function setControlsCollapsed(collapsed) {
+  controlsCard.toggleAttribute('data-collapsed', collapsed);
+  controlsToggle.setAttribute('aria-expanded', String(!collapsed));
+  try {
+    localStorage.setItem(CONTROLS_COLLAPSED_KEY, collapsed ? '1' : '0');
+  } catch {
+    // Storage can be blocked (private mode); the card still works, it just is not remembered.
+  }
+}
+let storedCollapsed = null;
+try {
+  storedCollapsed = localStorage.getItem(CONTROLS_COLLAPSED_KEY);
+} catch {
+  // Blocked storage: fall back to showing the card.
+}
+setControlsCollapsed(storedCollapsed === '1');
+controlsToggle.addEventListener('click', () => setControlsCollapsed(!controlsCard.hasAttribute('data-collapsed')));
+// On touch the card folds away after the first drag, once the player has the idea.
+let controlsFoldedByDrag = false;
+
 // Touch joystick: appears under the thumb, and the car heads whichever way the thumb points on screen.
 const STICK_RADIUS = 60;
 const STICK_DEAD_ZONE = 0.15;
 const STICK_KEYS = ['forward', 'backward', 'left', 'right', 'boost'];
 const stickElement = document.getElementById('stick');
 const stickKnob = stickElement.querySelector('.knob');
-const touchHint = document.getElementById('touch-hint');
 const stick = { pointerId: null, originX: 0, originY: 0, dx: 0, dy: 0 };
 function releaseStick() {
   if (stick.pointerId === null) return;
@@ -178,7 +201,10 @@ renderer.domElement.addEventListener('pointerdown', (event) => {
   stickElement.style.top = `${event.clientY}px`;
   stickKnob.style.transform = '';
   stickElement.classList.add('active');
-  touchHint.classList.add('done');
+  if (!controlsFoldedByDrag) {
+    controlsFoldedByDrag = true;
+    setControlsCollapsed(true);
+  }
 });
 renderer.domElement.addEventListener('pointermove', (event) => {
   if (event.pointerId !== stick.pointerId) return;
@@ -243,13 +269,27 @@ function applyStick() {
   stickElement.classList.toggle('boost', input.boost === 1);
 }
 
+// Reveal the world once shaders are compiled and a first frame is on screen, so it opens without a stutter.
+const loader = document.getElementById('loader');
+let loaded = false;
+renderer
+  .compileAsync(scene, camera)
+  // A failed pre-compile is not fatal: the first render compiles the same shaders, just less smoothly.
+  .catch(() => {})
+  .then(() => requestAnimationFrame(() => {
+    loaded = true;
+    loader.classList.add('done');
+    loader.addEventListener('transitionend', () => loader.remove(), { once: true });
+  }));
+
 const timer = new THREE.Timer();
 
 renderer.setAnimationLoop((time) => {
   timer.update(time);
   const frameSeconds = timer.getDelta();
   const dt = Math.min(frameSeconds, 0.05);
-  const pixelRatio = adaptResolution(frameSeconds);
+  // Startup frames stall on shader compiles; judging the GPU on them would drop resolution on fast machines.
+  const pixelRatio = loaded ? adaptResolution(frameSeconds) : null;
   if (pixelRatio !== null) renderer.setPixelRatio(pixelRatio);
 
   if (stick.pointerId !== null) applyStick();
